@@ -6,7 +6,24 @@ MultiGPT · Windows x64 · Edición portable
    abiertas las ventanas de tus cuentas.
 3. Abre multigpt.exe. El atajo predeterminado es Ctrl + Alt + G.
 
-Se necesita Microsoft Edge WebView2 Runtime. Para abrir perfiles necesitas la
+También puedes usar .\multigpt-cli.exe --help en PowerShell sin abrir el
+gestor gráfico. Ejecuta .\multigpt-cli.exe list para ver los identificadores.
+La CLI y el gestor comparten los perfiles del usuario de Windows.
+
+Para conectar un agente por MCP, configura multigpt-cli.exe como servidor
+stdio con los argumentos mcp --profile trabajo --profile personal. Sustituye
+los ejemplos por los ID exactos que quieras autorizar. Con solo mcp se pueden
+listar todos los perfiles, sin abrirlos, cerrarlos ni enviar mensajes.
+Las herramientas son list_profiles, open_profile, close_profile y send_message.
+close_profile verifica que el perfil se haya detenido. Si sigue activo, devuelve
+un error. Solo con autorización expresa, añade "force": true para forzar el
+cierre de inmediato, sin esperar el cierre normal. En la CLI usa close ID
+--force. Se verifica la salida. Podrías perder trabajo sin guardar.
+El envío usa Codex CLI con una cuenta ChatGPT ya conectada y consume su cuota.
+Usa profile_id y message. Añade el thread_id devuelto para continuar el hilo
+durante la misma conexión. Configura 150 segundos de espera en el cliente.
+
+La interfaz gráfica requiere Microsoft Edge WebView2 Runtime. Para abrir perfiles necesitas la
 app de escritorio compatible de ChatGPT o Codex. La consulta de límites y la
 sincronización necesitan también el CLI de Codex. No se incluyen en este ZIP.
 
@@ -16,6 +33,8 @@ Los perfiles importados conservan sus rutas. Las preferencias de la interfaz
 también usan el almacenamiento local de WebView2. El ZIP no contiene tus
 conversaciones, claves ni sesiones. En otro equipo tendrás que iniciar sesión.
 
-Para actualizar, sustituye multigpt.exe en la misma carpeta con MultiGPT
-cerrado. Si cambias de ruta, revisa los accesos directos y vuelve a activar
+Para actualizar, cierra MultiGPT desde la bandeja y desconecta el servidor
+MCP en tu cliente. Sustituye multigpt.exe y multigpt-cli.exe en la misma
+carpeta y vuelve a conectar el cliente. Si cambias de ruta, revisa los
+accesos directos, la ruta del servidor MCP y vuelve a activar
 el inicio con Windows si lo usabas. No borres las carpetas de tus perfiles.

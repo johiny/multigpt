@@ -1,4 +1,4 @@
-param([switch]$Offline)
+param([switch]$Offline, [ValidateSet("portable", "release")][string]$BuildProfile = "portable")
 
 $ErrorActionPreference = "Stop"
 Push-Location $PSScriptRoot
@@ -8,13 +8,15 @@ try {
     }
     $config = Get-Content -LiteralPath "app/src-tauri/tauri.conf.json" -Raw | ConvertFrom-Json
     $version = $config.version
-    $options = @("build", "--locked", "--profile", "portable", "--features", "portable", "-p", "multigpt")
+    $options = @("build", "--locked", "--profile", $BuildProfile, "--features", "multigpt/portable", "-p", "multigpt", "-p", "multigpt-cli")
     if ($Offline) { $options += "--offline" }
     & cargo @options
     if ($LASTEXITCODE -ne 0) { throw "Portable build failed." }
 
-    $binary = Get-Item -LiteralPath "target/portable/multigpt.exe"
+    $binary = Get-Item -LiteralPath "target/$BuildProfile/multigpt.exe"
+    $cli = Get-Item -LiteralPath "target/$BuildProfile/multigpt-cli.exe"
     if ($binary.VersionInfo.FileVersion -ne $version) { throw "Executable version mismatch." }
+    if ((& $cli.FullName --version) -ne "multigpt-cli $version") { throw "CLI version mismatch." }
     $output = New-Item -ItemType Directory -Path "target/dist" -Force
     $name = "MultiGPT-$version-windows-x64-portable.zip"
     $path = Join-Path $output.FullName $name
@@ -24,6 +26,7 @@ try {
     try {
         $files = @{
             "multigpt.exe" = $binary.FullName
+            "multigpt-cli.exe" = $cli.FullName
             "LEEME.txt" = (Get-Item -LiteralPath "docs/portable.txt").FullName
             "LICENSE" = (Get-Item -LiteralPath "LICENSE").FullName
         }
@@ -36,6 +39,11 @@ try {
     Move-Item -LiteralPath $temporary -Destination $path -Force
     $hash = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant()
     Set-Content -LiteralPath "$path.sha256" -Value "$hash  $name" -Encoding ascii
+    $checksums = @($path, $binary.FullName, $cli.FullName) | ForEach-Object {
+        $digest = (Get-FileHash -LiteralPath $_ -Algorithm SHA256).Hash.ToLowerInvariant()
+        "$digest  $(Split-Path -Leaf $_)"
+    }
+    Set-Content -LiteralPath (Join-Path $output.FullName "SHA256SUMS.txt") -Value $checksums -Encoding ascii
     Write-Output $path
 } finally {
     Pop-Location

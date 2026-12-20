@@ -68,8 +68,14 @@ h1 { font-size: 24px; letter-spacing: -.035em; font-weight: 600; }
 .search input::placeholder { color: #b0b0b0; }
 .search input { color: var(--text); }
 #actions { padding: 10px 22px 13px; }
+.profile-actions { display: flex; align-items: stretch; gap: 8px; }
+#actions #new-btn { flex: 1; }
+#import-btn { border-radius: 24px; }
+#import-status { margin: 12px 0; color: var(--muted); }
+#import-list .check { padding: 10px; background: var(--panel); border-radius: 12px; align-items: flex-start; }
+#import-list span { min-width: 0; }
+#import-list small { display: block; color: var(--muted); overflow-wrap: anywhere; }
 #new-btn { display: flex; margin: auto; width: 100%; max-width: 592px; padding: 11px; font-size: 14px; }
-#import-btn { margin-bottom: 10px; }
 
 /* ---------- Buttons ---------- */
 .btn {
@@ -126,6 +132,11 @@ h3 { font-size: 15px; font-weight: 600; }
 .card-head .btn { padding: 6px 14px; min-width: 64px; }
 .card-head .switch { color: #a0ebcd; background: #243d34; border-color: #355447; }
 .card-head .switch:hover { background: #365747; }
+.card-head .close-profile { width: 29px; height: 29px; flex: none; font-size: 19px; }
+.card-head .close-profile:hover { color: var(--bad); background: #f871711a; }
+@media (max-width: 419px) {
+  .card-head:has(.close-profile) .shortcut { display: none; }
+}
 summary {
   position: absolute; top: 15px; right: 6px; cursor: pointer; list-style: none;
   border-radius: 50%; width: 32px; line-height: 32px; text-align: center; color: #ccc;

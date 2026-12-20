@@ -6,12 +6,14 @@
 
 <p align="center">
   Switch between ChatGPT/Codex desktop profiles without signing out.<br>
-  <strong>v1.0.1 · Windows x64 · Portable · Rust + Tauri 2 · MIT</strong>
+  <strong>v1.1.0 · Windows x64 · Portable · Rust + Tauri 2 · MIT</strong>
 </p>
 
 <p align="center">
-  <a href="https://github.com/johiny/multigpt/releases/download/v1.0.1/MultiGPT-1.0.1-windows-x64-portable.zip">Download for Windows x64</a> ·
+  <a href="https://github.com/johiny/multigpt/releases/download/v1.1.0/MultiGPT-1.1.0-windows-x64-portable.zip">Download for Windows x64</a> ·
   <a href="#quick-start">Quick start</a> ·
+  <a href="#command-line">CLI</a> ·
+  <a href="#local-mcp-server">MCP</a> ·
   <a href="#copy-a-project-or-conversation">Conversation sync</a> ·
   <a href="#build-from-source">Build from source</a> ·
   <a href="#security-notes">Security</a>
@@ -23,14 +25,114 @@
 
 ## Quick start
 
-1. Install and open the ChatGPT or Codex desktop app on Windows x64. MultiGPT also needs Microsoft Edge WebView2 Runtime.
-2. Extract the portable ZIP to a folder you plan to keep, or [build it from source](#build-from-source). Run `multigpt.exe` directly. No installer is required.
+1. Install the ChatGPT or Codex desktop app on Windows x64 to open profile windows. The graphical manager also requires Microsoft Edge WebView2 Runtime.
+2. Extract the [portable ZIP](https://github.com/johiny/multigpt/releases/tag/v1.1.0) to a permanent folder such as `C:\Tools\MultiGPT`. Launch `multigpt.exe` for the desktop picker or use `multigpt-cli.exe` for the [CLI](#command-line) and [MCP server](#local-mcp-server). No installer is required.
 3. Choose **New profile**, give it a name, and select **ChatGPT account** or **API key**. Use **Open** to sign in inside the official app.
 4. Press **Ctrl + Alt + G**, type a name, then press **Enter**. MultiGPT opens the profile or brings its existing window to the front.
 
-The Codex CLI is required for usage checks and conversation sync. You can switch profiles without it.
+The Windows Codex CLI is required for usage checks, conversation sync and MCP messaging. You can switch profiles without it.
 
-**Updating?** Quit MultiGPT from the tray and replace the executable in the same folder. This keeps shortcuts and startup links working. The ZIP contains the app, a [Spanish quick-start guide](docs/portable.txt) and the license. Your accounts, preferences and sessions stay on your Windows user profile.
+**Updating?** Quit MultiGPT from the tray and disconnect any running MultiGPT MCP clients. Replace both executables in the same folder, then reconnect. Your accounts, preferences and sessions stay on your Windows user profile. See the [Spanish quick-start guide](docs/portable.txt).
+
+To verify the download in PowerShell, compare the hash with the matching entry in
+[SHA256SUMS.txt](https://github.com/johiny/multigpt/releases/download/v1.1.0/SHA256SUMS.txt).
+
+```powershell
+Get-FileHash .\MultiGPT-1.1.0-windows-x64-portable.zip -Algorithm SHA256
+```
+
+## Command line
+
+Open PowerShell in the extracted folder. The bundled CLI uses the same Rust
+core and Windows profile store without starting Tauri, WebView2 or the tray.
+The GUI and CLI acquire the same exclusive lock on
+`%APPDATA%\multigpt\workspace.lock` before loading profile data. Each operation
+reads the latest saved state and releases the lock when it finishes.
+Quit older builds that lack this lock before modifying profiles from the CLI.
+
+```powershell
+cd C:\Tools\MultiGPT
+.\multigpt-cli.exe --help
+.\multigpt-cli.exe list
+.\multigpt-cli.exe list --json
+.\multigpt-cli.exe create "Work"
+.\multigpt-cli.exe open "Work"
+.\multigpt-cli.exe switch "Work"
+.\multigpt-cli.exe close "Work"
+.\multigpt-cli.exe discover "D:\Profiles"
+.\multigpt-cli.exe import "D:\Profiles\Studio\codex-home"
+```
+
+`switch` is an exact alias of `open`. Both restore and focus the selected profile
+if running, or start it otherwise. If a running profile has no accessible window,
+both report an error instead of starting a duplicate. Neither closes other profiles.
+Use the exact ID or a unique full name. `close` requests normal closure and checks
+for remaining processes. If the profile stays open, save your work before using
+`multigpt-cli close <profile> --force`.
+`create` creates a ChatGPT profile and shortcut without copying resources or
+signing in. Keep the CLI at its original path for those shortcuts.
+`discover` accepts an optional search folder. Pass the exact home path to
+`import`. JSON listing only includes ID, name, group and running status.
+Use the GUI for API key entry, quota checks and conversation sync.
+
+## Local MCP server
+
+1. Run `.\multigpt-cli.exe list` in the extracted folder and copy the exact IDs you want to authorize.
+2. Configure a trusted MCP client to launch the CLI over stdio. For Codex, add the following block to the calling profile's [`config.toml`](https://developers.openai.com/codex/mcp/). Replace the executable path and example IDs.
+3. Restart the client and ask it to list the available MultiGPT profiles. The client starts the server automatically.
+
+```toml
+[mcp_servers.multigpt]
+command = 'C:\Tools\MultiGPT\multigpt-cli.exe'
+args = ["mcp", "--profile", "work", "--profile", "personal"]
+tool_timeout_sec = 150
+default_tools_approval_mode = "prompt"
+```
+
+With `args = ["mcp"]` only `list_profiles`
+is available and shows all profile IDs, names, groups and running status.
+Each repeated `--profile` grants access to that exact ID and hides unlisted
+profiles. Only grant access to accounts the agent may use. No port is opened.
+
+| Tool | Arguments | Effect |
+| --- | --- | --- |
+| `list_profiles` | `{}` | Show profiles visible to the client |
+| `open_profile` | `{"profile_id":"work"}` | Launch or focus the desktop window |
+| `close_profile` | `{"profile_id":"work"}` | Request normal closure and verify profile exit |
+| `send_message` | `{"profile_id":"work","message":"Explain this idea"}` | Start a Codex thread and return `profile_id`, `thread_id` and `reply` |
+
+MultiGPT allows up to five seconds for the first window to appear and the
+profile processes to exit. An already closed profile succeeds with
+`already_closed: true`. A profile that stays running returns a tool error.
+With explicit user consent, use `{"profile_id":"work","force":true}` or CLI
+`--force` to skip the normal close request and immediately terminate matching
+processes. For up to five seconds MultiGPT rechecks the exact profile directory
+and stops late startup processes until two consecutive scans find none.
+Unsaved work may be lost.
+Success includes `closed: true`, `running: false` and whether termination was forced.
+
+For example, ask the agent to send “Summarize this idea” to `work`, then
+use the returned `thread_id` in another `send_message` call
+on the same MCP connection, profile and account. Restarting the server clears
+the list of resumable IDs. Existing desktop chats are outside that list.
+
+```json
+{
+  "profile_id": "work",
+  "thread_id": "<thread_id from the first reply>",
+  "message": "Give me three possible next steps."
+}
+```
+
+Messages use [Codex exec](https://developers.openai.com/codex/noninteractive/)
+in the selected profile's CODEX_HOME, even when its window is closed. A current
+Windows Codex CLI and a signed-in ChatGPT account are required. API-key profiles
+only support listing and window actions. The CLI receives text through stdin
+with read-only sandboxing, user configuration and rules ignored, and shell,
+apps, hooks and multi-agent features disabled. Treat replies as untrusted text.
+Messages consume the selected account's quota and may remain in its history.
+Only forward content approved for that account. Calls run sequentially. A
+timeout after 120 seconds can occur after submission, so check before resending.
 
 ## Everyday controls
 
@@ -40,7 +142,8 @@ The Codex CLI is required for usage checks and conversation sync. You can switch
 | Select and open a profile | **↑** / **↓**, then **Enter** |
 | Jump to a profile | **Ctrl + 1–9** in full list order, even while filtering |
 | Hide the picker | **Esc** or the close button |
-| Stop a profile | **⋯ → Stop** |
+| Ask the profile windows to close | **×** next to **Switch** |
+| Force a profile to stop | **⋯ → Stop** |
 | Exit the manager | Right-click the tray icon → **Quit MultiGPT** |
 
 Drag the header to move the picker. MultiGPT remembers its size and position.
@@ -163,10 +266,7 @@ again. Conflict text is retrieved on demand and is not stored in rule history.
 - **App auto-detection** — finds the Microsoft Store (`OpenAI.Codex` AppX) package via
   `Get-AppxPackage`, legacy manager profiles, or common install folders; a manual path
   override is available in Settings.
-- **One-click import from Codex Profile Manager** — reads
-  `%APPDATA%\codex-profile-manager\profiles.json` and references the same profile
-  directories during import. API keys of imported legacy profiles must
-  be re-entered.
+- **Selective import** — review local profile paths and link only the ones you choose.
 - **Launchers** — each newly created profile gets a `.cmd` in `Desktop\MultiGPT\` that calls this
   app with `--open-profile <id>`.
 - **Process control** — one scan per refresh matches the exact user data argument for ChatGPT.exe and Codex.exe. Stop requires a fresh match before terminating the process tree.
@@ -175,12 +275,19 @@ again. Conflict text is retrieved on demand and is not stored in rule history.
 - **Diagnostics & paths** — detected app, profile/running counts, MXC coverage and
   one-click folder opening.
 
-### Migrating from Codex Profile Manager
+### Find existing profiles
 
-If `%APPDATA%\codex-profile-manager\profiles.json` exists, the app shows an **Import**
-button. Imported profiles keep using their existing `~/.codex-profiles\<id>\codex-home`
-and `%APPDATA%\Codex Profiles\<id>\user-data` folders — logins and history are preserved.
-Imported launchers remain untouched. New MultiGPT shortcuts use unique filenames.
+Choose **Import** beside **New profile** or open Settings. MultiGPT checks
+`%APPDATA%\codex-profile-manager\profiles.json`, `~/.codex` and
+`~/.codex-profiles\<id>\codex-home`. Enter an additional absolute folder path
+and press **Search** to check that folder and its immediate children, including
+their `.codex` and `codex-home` subfolders. This is not a full disk scan.
+
+Review the paths, select profiles and confirm. Existing Codex homes and known
+user-data directories are reused. Standalone homes default to ChatGPT sign-in
+and get separate desktop data if needed. Check the provider before launching.
+Import only trusted profiles. Removing a newly linked profile keeps its files.
+The desktop app can still write to linked folders during normal use.
 
 API-key profiles imported from the old manager need their key entered again (the old
 manager's encrypted store is not readable).
@@ -220,14 +327,15 @@ Use Windows x64, Rust stable with the MSVC toolchain and Visual Studio C++ Build
 git clone https://github.com/johiny/multigpt.git
 cd multigpt
 .\portable.ps1
-# executable: target\portable\multigpt.exe
+# executables: target\portable\multigpt.exe and target\portable\multigpt-cli.exe
 # ZIP and SHA-256 checksum: target\dist\
 ```
 
 ### Development
 
 ```powershell
-cargo test --workspace        # core and desktop tests
+cargo test --workspace        # core, CLI, MCP and desktop tests
+cargo build --locked --profile portable -p multigpt-cli  # CLI and MCP only
 cargo run -p multigpt         # open the desktop UI
 ```
 
@@ -240,6 +348,7 @@ Run `cargo test -p multigpt cli_ -- --ignored` with the Windows Codex CLI instal
 
 ```
 crates/multigpt-core/   pure-Rust domain library (profiles, config, detection, secrets, process)
+crates/multigpt-cli/    standalone console commands and stdio MCP server
 app/src-tauri/                Tauri 2 desktop shell and commands
 app/ui/                       vanilla HTML/CSS/JS interface
 ```

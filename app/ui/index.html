@@ -42,7 +42,6 @@
           </div>
           <section id="overview" hidden></section>
         </div>
-        <button class="btn ghost" id="import-btn" hidden></button>
         <div id="env-banner" class="banner" hidden></div>
         <div id="profile-list" aria-live="polite" class="profile-list"></div>
       </div>
@@ -91,9 +90,9 @@
 
         <section class="panel">
           <div class="panel-head">
-            <h2>Import from Codex Profile Manager</h2>
+            <h2>Find existing profiles</h2>
           </div>
-          <p class="muted small">Reuse profiles, logins and history folders from the Electron app <code>JqyModi/codex-multi-launcher</code>. Nothing is copied or modified: this app references the same <code>CODEX_HOME</code> and user-data directories. API keys are not imported; re-enter them if a profile needs one.</p>
+          <p class="muted small">Search local Codex folders and Codex Profile Manager. Choose which profiles to link.</p>
           <button class="btn" id="import-btn-settings">Import profiles</button>
         </section>
 
@@ -113,7 +112,10 @@
       </div>
     </main>
     <footer id="actions">
+      <div class="profile-actions">
       <button class="btn primary" id="new-btn"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M12 5v14"/></svg>New profile</button>
+      <button class="btn" id="import-btn" title="Find existing profiles" disabled>Import</button>
+      </div>
       <div class="keys"><span>↑ ↓</span> Navigate <span>↵</span> Open <span>Esc</span> Hide</div>
     </footer>
   </div>
@@ -222,6 +224,29 @@
       <footer class="modal-foot">
         <button type="button" class="btn ghost" data-close="delete-modal">Cancel</button>
         <button type="button" class="btn danger" id="delete-confirm-btn">Delete profile</button>
+      </footer>
+    </div>
+  </div>
+
+  <div class="modal-backdrop" id="import-modal" hidden>
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="import-title">
+      <header class="modal-head">
+        <h2 id="import-title">Find existing profiles</h2>
+        <button class="icon-btn" data-close="import-modal" aria-label="Close">&times;</button>
+      </header>
+      <div class="modal-body">
+        <p class="hint">Search local Codex folders and Codex Profile Manager. Choose which profiles to link.</p>
+        <label class="field"><span>Additional folder (optional)</span>
+          <input type="text" id="import-folder" placeholder="C:\Profiles" spellcheck="false">
+        </label>
+        <button class="btn" id="scan-btn">Search</button>
+        <p id="import-status" role="status"></p>
+        <div id="import-list"></div>
+        <p class="hint">Profiles use their original folders. API keys are not imported. Check the sign-in mode before opening.</p>
+      </div>
+      <footer class="modal-foot">
+        <button class="btn ghost" data-close="import-modal">Cancel</button>
+        <button class="btn primary" id="import-selected" disabled>Import</button>
       </footer>
     </div>
   </div>

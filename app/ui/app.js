@@ -113,24 +113,10 @@
     $("#sync-btn").disabled = !S.data;
     $("#view-profiles").hidden = S.view !== "profiles";
     $("#view-settings").hidden = S.view !== "settings";
-    renderImportButtons();
+    $("#import-btn").disabled = false;
     renderEnvBanner();
     renderProfiles();
     renderSettings();
-  }
-
-  function renderImportButtons() {
-    const info = S.data.manager_import;
-    const pending = info.pending || 0;
-    const show = info.available && pending > 0;
-    const top = $("#import-btn");
-    top.hidden = !show;
-    if (show) top.textContent = es ? `Importar ${pending} de Codex Profile Manager` : `Import ${pending} from Codex Profile Manager`;
-    const settingsBtn = $("#import-btn-settings");
-    settingsBtn.disabled = !show;
-    settingsBtn.textContent = show
-      ? es ? `Importar pendientes (${pending})` : `Import ${pending} pending profile${pending === 1 ? "" : "s"}`
-      : (info.available ? t("Nothing new to import") : t("No Codex Profile Manager data found"));
   }
 
   function renderEnvBanner() {
@@ -381,7 +367,8 @@
           </div>
           ${index < 9 ? `<span class="shortcut">Ctrl ${index+1}</span>` : ""}
           ${view.running
-            ? `<button class="btn switch" data-action="launch" data-id="${id}" aria-label="${es ? "Cambiar a" : "Switch to"} ${esc(p.name)}">${t("Switch")}</button>`
+            ? `<button class="btn switch" data-action="launch" data-id="${id}" aria-label="${es ? "Cambiar a" : "Switch to"} ${esc(p.name)}">${t("Switch")}</button>
+               <button class="icon-btn close-profile" data-action="close" data-id="${id}" title="${t("Close")} · ${esc(p.name)}" aria-label="${t("Close")} ${esc(p.name)}">×</button>`
             : `<button class="btn" data-action="launch" data-id="${id}" aria-label="${t("Open")} ${esc(p.name)}">${t("Open")}</button>`}
         </div>
         ${account && ident ? limitPanel(limits) : ""}
@@ -450,7 +437,6 @@
       ["Profiles", `${profiles.length} total · ${running} ${es ? "en uso" : "running"}`],
       [t("Signed-in profiles"), `${signed} ${es ? "de" : "of"} ${profiles.length}`],
       ["MXC sandbox", `${mxc} / ${profiles.length}`],
-      [t("Legacy import"), d.manager_import.available ? `${d.manager_import.pending} ${es ? "pendientes" : "pending"}` : t("Not found")],
     ];
     $("#diag-list").innerHTML = rows
       .map(([k, v]) => `<li><span class="k">${esc(t(k))}</span><span class="v">${esc(v)}</span></li>`)
@@ -526,6 +512,13 @@
   }
 
   function closeModal(id) {
+    if (id === "import-modal") {
+      if (S.busy) return;
+      scanRequest++;
+      candidates = [];
+      $("#import-list").replaceChildren();
+      $("#app").inert = false;
+    }
     if (id === "sync-modal") {
       if (sync.phase === "copy") return;
       sync.request++;
@@ -615,6 +608,7 @@
     S.pendingDelete = view;
     $("#delete-text").textContent = es ? `¿Eliminar el perfil «${view.profile.name.trim()}»?` : `Delete "${view.profile.name.trim()}"? ${view.running ? "This profile is currently running." : ""}`;
     $("#delete-files").checked = false;
+    $("#delete-files").closest("label").hidden = Boolean(view.profile.imported);
     $("#delete-modal").hidden = false;
   }
 
@@ -645,18 +639,93 @@
     return S.data?.profiles.find((item) => item.profile.id === id) || null;
   }
 
-  async function importProfiles(button) {
-    const before = S.data?.profiles.length ?? 0;
-    await act(button, async () => {
-      const next = await call("import_manager");
-      const added = next.profiles.length - before;
-      S.data = next;
-      S.lastJson = JSON.stringify(next);
-      render();
-      toast(added > 0
-        ? es ? `Perfiles importados · ${added}` : `Imported ${added} profile${added === 1 ? "" : "s"} from Codex Profile Manager.`
-        : t("Nothing new to import"));
-    });
+  let scanRequest = 0;
+  let candidates = [];
+
+  function bindImport() {
+    const folder = $("#import-folder");
+    const list = $("#import-list");
+    const status = $("#import-status");
+    const submit = $("#import-selected");
+    const scan = $("#scan-btn");
+    const selected = () => $$("input:checked", list).map(box => candidates[box.value].key);
+    const reset = () => {
+      scanRequest++;
+      candidates = [];
+      list.replaceChildren();
+      status.textContent = "";
+      submit.disabled = true;
+      submit.textContent = t("Import");
+      scan.disabled = false;
+    };
+    const search = async () => {
+      if (S.busy) return;
+      reset();
+      const request = scanRequest;
+      scan.disabled = true;
+      status.textContent = es ? "Buscando perfiles…" : "Searching for profiles…";
+      try {
+        const items = await call("discover_profiles", {folder: folder.value.trim()});
+        if (request !== scanRequest) return;
+        candidates = items;
+        status.textContent = items.length
+          ? (es ? `Perfiles nuevos · ${items.length}` : `New profiles · ${items.length}`)
+          : t("Nothing new to import");
+        list.innerHTML = items.map((item, index) => {
+          const source = item.source === "manager" ? "Codex Profile Manager"
+            : item.source === "default" ? (es ? "Predeterminado" : "Default") : "Codex";
+          const name = prefs.privacy && item.name.includes("@") ? "••••" : item.name;
+          return `<label class="check"><input type="checkbox" value="${index}"><span>
+            <b>${esc(name)}</b> · ${source}${item.api ? " · API" : ""}
+            <small>${esc(prefs.privacy ? item.home.replace(/[^\\/]*@[^\\/]*/g, "••••") : item.home)}</small>
+          </span></label>`;
+        }).join("");
+      } catch (error) {
+        if (request === scanRequest) status.textContent = error === "invalid_folder"
+          ? (es ? "Indica una ruta local completa que exista." : "Enter an existing absolute local path.")
+          : errText(error);
+      } finally {
+        if (request === scanRequest) scan.disabled = false;
+      }
+    };
+    const open = () => {
+      if (!S.data || S.busy) return;
+      folder.value = "";
+      $("#app").inert = true;
+      $("#import-modal").hidden = false;
+      folder.focus();
+      search();
+    };
+    $("#import-btn").onclick = $("#import-btn-settings").onclick = open;
+    scan.onclick = search;
+    folder.oninput = reset;
+    folder.onkeydown = event => { if (event.key === "Enter") search(); };
+    list.onchange = () => {
+      const count = selected().length;
+      submit.disabled = count === 0;
+      submit.textContent = count ? `${t("Import")} (${count})` : t("Import");
+    };
+    submit.onclick = async () => {
+      const keys = selected();
+      if (!keys.length || S.busy) return;
+      S.busy = scan.disabled = submit.disabled = folder.disabled = list.inert = true;
+      let next;
+      try {
+        next = await call("import_profiles", {folder: folder.value.trim(), selected: keys});
+      } catch (error) {
+        status.textContent = error === "selection_changed"
+          ? (es ? "La selección cambió. Vuelve a buscar." : "Selection changed. Search again.")
+          : errText(error);
+      } finally {
+        S.busy = scan.disabled = submit.disabled = folder.disabled = list.inert = false;
+      }
+      if (!next) return;
+      closeModal("import-modal");
+      $("#search").value = $("#group-filter").value = $("#limit-filter").value = "";
+      S.view = "profiles";
+      applyState(next);
+      toast(es ? `Perfiles importados · ${keys.length}` : `Imported profiles · ${keys.length}`);
+    };
   }
 
   function scheduleStatusRefresh() {
@@ -693,6 +762,13 @@
           renderProfiles();
           await win.hide();
         } else if (!view.running) toast(es ? `Abriendo ${view.profile.name.trim()}…` : `Opening ${view.profile.name.trim()}…`);
+        scheduleStatusRefresh();
+      });
+    } else if (action === "close") {
+      await act(button, async () => {
+        const closed = await call("close_profile", {id});
+        toast(closed ? (es ? "Perfil cerrado." : "Profile closed.")
+          : (es ? "El perfil sigue activo. Guarda tu trabajo antes de usar ⋯ → Detener." : "Profile still running. Save your work before using ⋯ → Stop."));
         scheduleStatusRefresh();
       });
     } else if (action === "stop") {
@@ -1160,8 +1236,7 @@
       else event.target.closest(".card-head")?.querySelector("[data-action=launch]").click();
     });
 
-    $("#import-btn").addEventListener("click", (event) => importProfiles(event.currentTarget));
-    $("#import-btn-settings").addEventListener("click", (event) => importProfiles(event.currentTarget));
+    bindImport();
 
     $("#auth-mode").addEventListener("click", () => {});
     $("#f-base-url").addEventListener("input", renderAuthUI);

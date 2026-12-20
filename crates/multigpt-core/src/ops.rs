@@ -26,6 +26,7 @@ const INHERIT_ITEMS: &[&str] = &[
 ];
 
 pub struct Workspace {
+    pub(crate) _lock: std::fs::File,
     pub data_dir: PathBuf,
     pub profiles_path: PathBuf,
     pub settings_path: PathBuf,
@@ -194,7 +195,15 @@ fn inherit_resources(source_home: &Path, target_home: &Path) {
 
 impl Workspace {
     pub fn load() -> Result<Self> {
-        let data_dir = paths::data_dir();
+        Self::load_from(paths::data_dir())
+    }
+
+    pub(crate) fn load_from(data_dir: PathBuf) -> Result<Self> {
+        paths::ensure_dir(&data_dir)?;
+        let lock = std::fs::OpenOptions::new()
+            .read(true).write(true).create(true).truncate(false)
+            .open(data_dir.join("workspace.lock"))?;
+        lock.lock()?;
         let profiles_path = data_dir.join("profiles.json");
         let settings_path = data_dir.join("settings.json");
         let secrets_path = data_dir.join("secrets.dat");
@@ -202,6 +211,7 @@ impl Workspace {
         let settings: Settings = read_json_or_default(&settings_path)?;
         let secrets = SecretFile::load(&secrets_path)?;
         Ok(Self {
+            _lock: lock,
             data_dir,
             profiles_path,
             settings_path,
@@ -264,15 +274,10 @@ impl Workspace {
                 }
             })
             .collect();
-        let pending = self.pending_manager_ids().len() as u32;
         UiState {
             profiles,
             settings: self.settings.clone(),
             detection: detection.clone(),
-            manager_import: ManagerImportInfo {
-                available: paths::legacy_manager_profiles_file().is_file(),
-                pending,
-            },
             data_dir: self.data_dir.to_string_lossy().into_owned(),
             default_codex_home: paths::default_codex_home().to_string_lossy().into_owned(),
             version: env!("CARGO_PKG_VERSION").to_string(),
@@ -319,6 +324,7 @@ impl Workspace {
 
         let now = paths::now_rfc3339();
         let profile = Profile {
+            imported: false,
             group: input.group.trim().chars().take(32).collect(),
             activations: 0,
             id: id.clone(),
@@ -510,6 +516,9 @@ impl Workspace {
         }
         let mut removed = Vec::new();
         if delete_data {
+            if profile.imported {
+                return Err(Error::msg("Imported folders must be kept."));
+            }
             let dirs = [
                 (Path::new(&profile.codex_home), paths::codex_profiles_root(), "codex-home"),
                 (Path::new(&profile.user_data_dir), paths::user_data_root(), "user-data"),
@@ -565,7 +574,7 @@ impl Workspace {
 
     // ---- Codex Profile Manager (legacy) import ----
 
-    fn legacy_profiles(&self) -> Vec<Profile> {
+    pub(crate) fn legacy_profiles() -> Vec<Profile> {
         let Ok(raw) = std::fs::read_to_string(paths::legacy_manager_profiles_file()) else {
             return Vec::new();
         };
@@ -584,32 +593,9 @@ impl Workspace {
             .unwrap_or_default()
     }
 
-    pub fn pending_manager_ids(&self) -> Vec<String> {
-        self.legacy_profiles()
-            .into_iter()
-            .filter(|p| !self.data.profiles.iter().any(|x| x.id == p.id))
-            .map(|p| p.id)
-            .collect()
-    }
-
-    pub fn import_manager_profiles(&mut self) -> Result<u32> {
-        let incoming = self.legacy_profiles();
-        let mut added = 0u32;
-        for profile in incoming {
-            if self.data.profiles.iter().any(|x| x.id == profile.id) {
-                continue;
-            }
-            self.data.profiles.push(profile);
-            added += 1;
-        }
-        if added > 0 {
-            self.save_profiles()?;
-        }
-        Ok(added)
-    }
 }
 
-fn legacy_to_profile(v: &Value) -> Option<Profile> {
+pub(crate) fn legacy_to_profile(v: &Value) -> Option<Profile> {
     let id = v.get("id")?.as_str()?.trim().to_string();
     if id.is_empty() {
         return None;
@@ -738,6 +724,7 @@ fn legacy_to_profile(v: &Value) -> Option<Profile> {
         .unwrap_or_else(|| created_at.clone());
 
     Some(Profile {
+        imported: true,
         group: String::new(),
         activations: 0,
         id,
@@ -774,6 +761,36 @@ mod tests {
     }
 
     #[test]
+    fn concurrent_workspace_updates_preserve_both_writes() {
+        let dir = std::env::temp_dir().join(format!("multigpt-lock-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let start = std::sync::Barrier::new(2);
+        std::thread::scope(|scope| {
+            for id in ["gui", "cli"] {
+                let folder = dir.clone();
+                let ready = &start;
+                scope.spawn(move || {
+                    ready.wait();
+                    let mut workspace = Workspace::load_from(folder.clone()).unwrap();
+                    let profile = legacy_to_profile(&serde_json::json!({
+                        "id": id, "name": id, "paths": {"codexHome": folder.join(id)},
+                        "auth": {"mode": "chatgpt_account"}
+                    })).unwrap();
+                    workspace.data.profiles.push(profile);
+                    workspace.save_profiles().unwrap();
+                });
+            }
+        });
+        let stored = Workspace::load_from(dir.clone()).unwrap();
+        assert!(stored.profile("gui").is_some());
+        assert!(stored.profile("cli").is_some());
+        drop(stored);
+        std::fs::remove_file(dir.join("workspace.lock")).unwrap();
+        std::fs::remove_file(dir.join("profiles.json")).unwrap();
+        std::fs::remove_dir(dir).unwrap();
+    }
+
+    #[test]
     fn old_profiles_count_switches_and_persist_groups() {
         let dir = std::env::temp_dir().join(format!("multigpt-count-{}", std::process::id()));
         std::fs::create_dir(&dir).unwrap();
@@ -786,22 +803,21 @@ mod tests {
         assert_eq!(profile.activations, 0);
         assert!(profile.group.is_empty());
         profile.group = "Personal".into();
-        let mut workspace = Workspace {
-            data_dir: dir.clone(),
-            profiles_path: dir.join("profiles.json"),
-            settings_path: dir.join("settings.json"),
-            secrets_path: dir.join("secrets.dat"),
-            data: ProfilesFile { profiles: vec![profile], ..Default::default() },
-            settings: Settings::default(),
-            secrets: SecretFile::default(),
-        };
+        let mut workspace = Workspace::load_from(dir.clone()).unwrap();
+        workspace.data.profiles.push(profile);
         workspace.record_switch("demo").unwrap();
         assert!(workspace.record_switch("missing").is_err());
         workspace.record_switch("demo").unwrap();
         let stored: ProfilesFile = read_json_or_default(&workspace.profiles_path).unwrap();
         assert_eq!(stored.profiles[0].activations, 2);
         assert_eq!(stored.profiles[0].group, "Personal");
-        std::fs::remove_file(workspace.profiles_path).unwrap();
+        assert!(std::fs::File::open(dir.join("workspace.lock")).unwrap().try_lock().is_err());
+        drop(workspace);
+        let reloaded = Workspace::load_from(dir.clone()).unwrap();
+        assert_eq!(reloaded.data.profiles[0].activations, 2);
+        drop(reloaded);
+        std::fs::remove_file(dir.join("workspace.lock")).unwrap();
+        std::fs::remove_file(dir.join("profiles.json")).unwrap();
         std::fs::remove_dir(dir).unwrap();
     }
 
@@ -831,15 +847,8 @@ mod tests {
             "provider": {"type": "official_openai"},
             "auth": {"mode": "api_key"}
         })).unwrap();
-        let mut ws = Workspace {
-            data_dir: dir.clone(),
-            profiles_path: dir.join("profiles.json"),
-            settings_path: dir.join("settings.json"),
-            secrets_path: dir.join("secrets.dat"),
-            data: ProfilesFile { profiles: vec![profile], ..Default::default() },
-            settings: Settings::default(),
-            secrets: SecretFile::default(),
-        };
+        let mut ws = Workspace::load_from(dir.clone()).unwrap();
+        ws.data.profiles.push(profile);
         ws.secrets.set(&ws.secrets_path, "demo", "old").unwrap();
         let mut input: ProfileInput = serde_json::from_value(serde_json::json!({
             "id": "demo", "name": "Demo", "auth_mode": "api_key",
@@ -852,7 +861,9 @@ mod tests {
         assert_eq!(stored.get("demo").as_deref(), Some("old"));
         assert_eq!(std::fs::read_to_string(&config).unwrap(), "[broken");
         std::fs::remove_file(config).unwrap();
-        std::fs::remove_file(ws.secrets_path).unwrap();
+        drop(ws);
+        std::fs::remove_file(dir.join("workspace.lock")).unwrap();
+        std::fs::remove_file(dir.join("secrets.dat")).unwrap();
         std::fs::remove_dir(dir).unwrap();
     }
 

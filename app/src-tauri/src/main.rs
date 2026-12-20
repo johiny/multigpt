@@ -15,7 +15,6 @@ mod server;
 mod sync;
 
 struct AppState {
-    ws: Result<Mutex<Workspace>, String>,
     detection: Mutex<Option<(String, Detection)>>,
 }
 
@@ -33,9 +32,8 @@ struct DeleteInput {
 }
 
 impl AppState {
-    fn workspace(&self) -> Result<std::sync::MutexGuard<'_, Workspace>, String> {
-        self.ws.as_ref().map_err(Clone::clone)?.lock()
-            .map_err(|_| "Internal state lock was poisoned".to_string())
+    fn workspace(&self) -> Result<Workspace, String> {
+        Workspace::load().map_err(|error| error.to_string())
     }
 }
 
@@ -104,6 +102,14 @@ fn launch_profile(state: State<'_, AppState>, id: String) -> Result<UiState, Str
 }
 
 #[tauri::command]
+async fn close_profile(state: State<'_, AppState>, id: String) -> Result<bool, String> {
+    let ws = state.workspace()?;
+    tauri::async_runtime::spawn_blocking(move || ws.close_profile(&id, false)
+        .map(|status| status != multigpt_core::CloseOutcome::StillRunning)
+        .map_err(|error| error.to_string())).await.map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
 fn stop_profile(state: State<'_, AppState>, id: String) -> Result<UiState, String> {
     {
         let mut ws = state.workspace()?;
@@ -122,10 +128,19 @@ fn repair_sandbox(state: State<'_, AppState>, id: String) -> Result<UiState, Str
 }
 
 #[tauri::command]
-fn import_manager(app: tauri::AppHandle, state: State<'_, AppState>) -> Result<UiState, String> {
+async fn discover_profiles(state: State<'_, AppState>, folder: String) -> Result<Vec<multigpt_core::discovery::Candidate>, String> {
+    let known = state.workspace()?.data.profiles.clone();
+    tauri::async_runtime::spawn_blocking(move || multigpt_core::discovery::discover(&known, &folder)
+        .map_err(|error| error.to_string())).await.map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+async fn import_profiles(app: tauri::AppHandle, state: State<'_, AppState>, folder: String,
+    selected: Vec<String>) -> Result<UiState, String> {
+    let candidates = discover_profiles(state.clone(), folder).await?;
     {
         let mut ws = state.workspace()?;
-        ws.import_manager_profiles().map_err(|e| e.to_string())?;
+        ws.import_selected(candidates, selected).map_err(|error| error.to_string())?;
     }
     desktop::refresh_menu(&app);
     build_state(&state)
@@ -164,15 +179,7 @@ fn open_path(path: String) -> Result<(), String> {
 
 fn activate(state: &AppState, id: &str) -> Result<(), String> {
     let detection = resolve_detection(state)?;
-    let mut ws = state.workspace()?;
-    let profile = ws.profile(id).ok_or("Profile not found")?;
-    let pids = multigpt_core::process::running_pids(&profile.user_data_dir);
-    if !pids.is_empty() {
-        desktop::focus_profile(&pids)?;
-        return ws.record_switch(id).map_err(|e| e.to_string());
-    }
-    ws.launch_profile(id, &detection).map_err(|e| e.to_string())?;
-    Ok(())
+    state.workspace()?.activate_profile(id, Some(&detection)).map_err(|error| error.to_string())
 }
 
 fn main() {
@@ -196,7 +203,6 @@ fn main() {
             Ok(())
         })
         .manage(AppState {
-            ws: Workspace::load().map(Mutex::new).map_err(|e| e.to_string()),
             detection: Mutex::new(None),
         })
         .invoke_handler(tauri::generate_handler![
@@ -217,7 +223,9 @@ fn main() {
             launch_profile,
             stop_profile,
             repair_sandbox,
-            import_manager,
+            close_profile,
+            discover_profiles,
+            import_profiles,
             save_settings,
             open_path
         ])

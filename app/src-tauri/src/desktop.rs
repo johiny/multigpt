@@ -177,58 +177,9 @@ fn round_window(window: &tauri::WebviewWindow) {
     }
 }
 
-#[cfg(windows)]
-pub fn focus_profile(pids: &[u32]) -> Result<(), String> {
-    use windows_sys::Win32::{Foundation::{BOOL, HWND, LPARAM}, UI::WindowsAndMessaging::*};
-
-    struct Search<'a> {
-        pids: &'a [u32],
-        found: HWND,
-    }
-
-    unsafe extern "system" fn visit(hwnd: HWND, data: LPARAM) -> BOOL {
-        // EnumWindows calls synchronously while the stack-owned search is alive.
-        let search = unsafe { &mut *(data as *mut Search<'_>) };
-        let mut pid = 0;
-        unsafe {
-            GetWindowThreadProcessId(hwnd, &mut pid);
-            if search.pids.contains(&pid) && IsWindowVisible(hwnd) != 0
-                && GetWindow(hwnd, GW_OWNER).is_null() && GetWindowTextLengthW(hwnd) > 0
-            {
-                search.found = hwnd;
-                return 0;
-            }
-        }
-        1
-    }
-
-    let mut search = Search { pids, found: std::ptr::null_mut() };
-    unsafe {
-        EnumWindows(Some(visit), &mut search as *mut Search<'_> as LPARAM);
-        let hwnd = search.found;
-        if hwnd.is_null() {
-            return Err("Profile is running without a visible window. Try again after startup.".into());
-        }
-        if IsIconic(hwnd) != 0 {
-            ShowWindowAsync(hwnd, SW_RESTORE);
-        }
-        if SetForegroundWindow(hwnd) == 0 && GetForegroundWindow() != hwnd {
-            FlashWindow(hwnd, 1);
-            return Err("Windows blocked focus. Select the flashing window in the taskbar.".into());
-        }
-    }
-    Ok(())
-}
-
-#[cfg(not(windows))]
-pub fn focus_profile(_: &[u32]) -> Result<(), String> {
-    Err("Window switching requires Windows.".into())
-}
-
-#[cfg(all(test, windows))]
+#[cfg(test)]
 mod tests {
     use super::*;
-    use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
     #[test]
     fn only_accepts_supported_hotkeys() {
@@ -236,32 +187,6 @@ mod tests {
         assert!(valid_shortcut("Ctrl+Alt+Z"));
         for other in ["Ctrl+Alt+", "Ctrl+Alt+GG", "Ctrl+Alt+1", "Alt+G", "Ctrl+Alt+ñ"] {
             assert!(!valid_shortcut(other));
-        }
-    }
-
-    #[test]
-    fn ignores_unrelated_windows_and_restores_matching_window() {
-        let class: Vec<u16> = "STATIC\0".encode_utf16().collect();
-        let title: Vec<u16> = "MultiGPT switch test\0".encode_utf16().collect();
-        unsafe {
-            let hwnd = CreateWindowExW(
-                WS_EX_TOOLWINDOW, class.as_ptr(), title.as_ptr(), WS_OVERLAPPEDWINDOW,
-                0, 0, 180, 80, std::ptr::null_mut(), std::ptr::null_mut(),
-                std::ptr::null_mut(), std::ptr::null(),
-            );
-            assert!(!hwnd.is_null());
-            ShowWindow(hwnd, SW_SHOWMINNOACTIVE);
-            let ignored = focus_profile(&[]);
-            let still_minimized = IsIconic(hwnd) != 0;
-            let result = focus_profile(&[std::process::id()]);
-            let mut msg = std::mem::zeroed();
-            while PeekMessageW(&mut msg, hwnd, 0, 0, PM_REMOVE) != 0 {
-                DispatchMessageW(&msg);
-            }
-            let restored = IsIconic(hwnd) == 0;
-            DestroyWindow(hwnd);
-            assert!(ignored.is_err() && still_minimized);
-            assert!(restored, "{result:?}");
         }
     }
 }

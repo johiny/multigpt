@@ -84,6 +84,8 @@ impl ProviderConfig {
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct Profile {
     #[serde(default)]
+    pub imported: bool,
+    #[serde(default)]
     pub group: String,
     #[serde(default)]
     pub activations: u64,
@@ -226,17 +228,10 @@ pub struct Detection {
 }
 
 #[derive(Serialize, Clone, Debug)]
-pub struct ManagerImportInfo {
-    pub available: bool,
-    pub pending: u32,
-}
-
-#[derive(Serialize, Clone, Debug)]
 pub struct UiState {
     pub profiles: Vec<ProfileView>,
     pub settings: Settings,
     pub detection: Detection,
-    pub manager_import: ManagerImportInfo,
     pub data_dir: String,
     pub default_codex_home: String,
     pub version: String,
