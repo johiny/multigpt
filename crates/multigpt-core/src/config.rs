@@ -68,7 +68,7 @@ pub fn sandbox_is_mxc(config_path: &Path) -> bool {
     sandbox_mode(config_path).as_deref() == Some(MXC_SANDBOX)
 }
 
-/// Apply model/provider settings to a profile's `config.toml`.
+/// Apply provider and sandbox settings to a profile's `config.toml`.
 pub fn apply_profile_config(
     config_path: &Path,
     provider: &ProviderConfig,
@@ -76,19 +76,6 @@ pub fn apply_profile_config(
     fix_sandbox_mxc: bool,
 ) -> Result<()> {
     let mut doc = read_optional_document(config_path)?;
-
-    let model = if provider.model.trim().is_empty() {
-        crate::model::DEFAULT_MODEL
-    } else {
-        provider.model.trim()
-    };
-    let reasoning = if provider.reasoning_effort.trim().is_empty() {
-        crate::model::DEFAULT_REASONING
-    } else {
-        provider.reasoning_effort.trim()
-    };
-    doc["model"] = value(model);
-    doc["model_reasoning_effort"] = value(reasoning);
 
     match auth {
         AuthMode::ChatGptAccount => {
@@ -187,7 +174,7 @@ foo = "bar"
             name: "My Proxy".into(),
             base_url: "https://proxy.example/v1".into(),
             env_key: "OPENAI_API_KEY".into(),
-            model: "gpt-5.2".into(),
+            model: "different-model".into(),
             reasoning_effort: "high".into(),
         };
         apply_profile_config(&path, &provider, AuthMode::ApiKey, true).unwrap();
@@ -197,13 +184,13 @@ foo = "bar"
         assert_eq!(parsed.get("model").and_then(|i| i.as_str()), Some("gpt-5.2"));
         assert_eq!(
             parsed.get("model_reasoning_effort").and_then(|i| i.as_str()),
-            Some("high")
+            Some("medium")
         );
         // root scalars must remain root scalars after round-tripping
         let reparsed = raw.parse::<toml_edit::DocumentMut>().unwrap();
         assert_eq!(
             reparsed["model_reasoning_effort"].as_str(),
-            Some("high"),
+            Some("medium"),
             "root value must not leak into a later table:\n{raw}"
         );
         assert_eq!(
@@ -225,12 +212,14 @@ foo = "bar"
 
     #[test]
     fn chatgpt_account_uses_openai_and_mxc() {
-        let path = temp_config("account", BASE);
+        let path = temp_config("account", "model = 'my-model'\nmodel_reasoning_effort = 'high'\n");
         let provider = ProviderConfig::default_chatgpt();
         apply_profile_config(&path, &provider, AuthMode::ChatGptAccount, true).unwrap();
         let raw = std::fs::read_to_string(&path).unwrap();
         let parsed = raw.parse::<toml_edit::DocumentMut>().unwrap();
         assert_eq!(parsed.get("model_provider").and_then(|i| i.as_str()), Some("openai"));
+        assert_eq!(parsed["model"].as_str(), Some("my-model"));
+        assert_eq!(parsed["model_reasoning_effort"].as_str(), Some("high"));
         assert_eq!(parsed["windows"]["sandbox"].as_str(), Some("mxc"));
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
@@ -242,7 +231,8 @@ foo = "bar"
         apply_profile_config(&path, &provider, AuthMode::ChatGptAccount, true).unwrap();
         let raw = std::fs::read_to_string(&path).unwrap();
         let parsed = raw.parse::<toml_edit::DocumentMut>().unwrap();
-        assert_eq!(parsed["model"].as_str(), Some("gpt-5.2"));
+        assert!(parsed.get("model").is_none());
+        assert!(parsed.get("model_reasoning_effort").is_none());
         assert_eq!(parsed["windows"]["sandbox"].as_str(), Some("mxc"));
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }

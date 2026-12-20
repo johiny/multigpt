@@ -147,11 +147,12 @@ again. Conflict text is retrieved on demand and is not stored in rule history.
 - **Two authentication modes**
   - *ChatGPT account*: sign in inside the dedicated window (no API key is required).
   - *API key*: official OpenAI API or any **Responses-API-compatible** endpoint, with a
-    custom provider name, Base URL, model and environment-variable name.
+    custom provider name, Base URL and environment-variable name.
 - **API keys encrypted at rest** with Windows DPAPI (current user). Keys are injected as
   an environment variable only when the profile launches; they are never written to
   `config.toml` or diagnostics.
-- **Config editing that preserves your file** — `model`, `model_reasoning_effort`,
+- **Config editing that preserves your file** — choose the model and reasoning effort
+  in the desktop app. MultiGPT leaves these preferences untouched when saving a profile.
   `model_provider` and `[model_providers.<id>]` are updated with `toml_edit`; comments,
   plugins, MCP servers and every other section in the inherited config stay untouched.
   A `config.toml.bak` copy is created before each write.

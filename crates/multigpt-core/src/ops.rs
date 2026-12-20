@@ -358,12 +358,14 @@ impl Workspace {
             .as_deref()
             .ok_or_else(|| Error::msg("Profile id is required"))?;
         let name = validate_name(&input.name)?;
-        let provider = normalized_provider(input)?;
+        let mut provider = normalized_provider(input)?;
         let Some(index) = self.data.profiles.iter().position(|p| p.id == id) else {
             return Err(Error::msg("Profile not found"));
         };
 
         let old = &self.data.profiles[index];
+        provider.model.clone_from(&old.provider.model);
+        provider.reasoning_effort.clone_from(&old.provider.reasoning_effort);
         let key = input.api_key.as_deref().map(str::trim).filter(|k| !k.is_empty());
         let changed = input.auth_mode == AuthMode::ApiKey && endpoint_changed(&old.provider, &provider);
         if changed && self.secrets.has(id) && key.is_none() {

@@ -4,7 +4,6 @@
 
   const invoke = window.__TAURI__.core.invoke;
   const COLORS = ["#6C5CE7", "#007AFF", "#34C759", "#FF9F0A", "#FF375F", "#AF52DE", "#00C7BE", "#FF6B6B"];
-  const DEFAULT_MODEL = "gpt-5.2";
 
   const win = window.__TAURI__.window?.getCurrentWindow();
   function savedPreferences() {
@@ -333,7 +332,7 @@
     const matches = profiles.filter(view => {
       const {profile, identity} = view;
       return inGroup(view) && (!limit || availability(view) === limit) &&
-        [profile.name, profile.group, prefs.privacy ? null : identity?.email, profile.provider.name, profile.provider.model]
+        [profile.name, profile.group, prefs.privacy ? null : identity?.email, profile.provider.name]
           .some(value => value?.toLowerCase().includes(query));
     });
     const expanded = new Set($$("details[open]", list).map(el => el.dataset.id));
@@ -368,8 +367,6 @@
     const kindLabel = p.auth_mode === "chat_gpt_account"
       ? t("ChatGPT account")
       : (p.provider.kind === "official_open_ai_api" ? "OpenAI API" : (p.provider.name || "Custom API"));
-    const model = p.provider.model || DEFAULT_MODEL;
-    const effort = p.provider.reasoning_effort || "medium";
     const last = p.last_launched_at ? fmtDate(p.last_launched_at) : "";
     const initials = p.name.trim().split(/\s+/).slice(0, 2)
       .map(word => Array.from(word)[0]).join("").toUpperCase();
@@ -392,8 +389,6 @@
           <summary aria-label="${t("Details and actions")} · ${esc(p.name)}" title="${t("Details and actions")}">•••</summary>
           <div class="details-body">
             <div class="chips">
-              <span class="chip">${esc(model)}</span>
-              <span class="chip">${esc(effort)}</span>
               <span class="chip">${esc(kindLabel)}</span>
               <span class="chip ${view.sandbox_ok ? "ok" : "warn"}">${view.sandbox_ok ? "MXC sandbox" : `Sandbox: ${esc(view.sandbox_mode || "unset")}`}</span>
             </div>
@@ -519,8 +514,6 @@
     $("#f-provider-name").value = p ? (p.provider.name || "") : "";
     $("#f-base-url").value = p ? (p.provider.base_url || "") : "";
     $("#f-env-key").value = p ? (p.provider.env_key || "OPENAI_API_KEY") : "OPENAI_API_KEY";
-    $("#f-model").value = p ? (p.provider.model || DEFAULT_MODEL) : DEFAULT_MODEL;
-    $("#f-reasoning").value = p ? (p.provider.reasoning_effort || "medium") : "medium";
     $("#f-api-key").value = "";
     $("#f-inherit").checked = true;
     $("#f-mxc").checked = true;
@@ -577,8 +570,6 @@
         ? (kind === "custom_responses" ? $("#f-base-url").value.trim() : "https://api.openai.com/v1")
         : "",
       env_key: api ? ($("#f-env-key").value.trim() || "OPENAI_API_KEY") : "OPENAI_API_KEY",
-      model: $("#f-model").value.trim() || DEFAULT_MODEL,
-      reasoning_effort: $("#f-reasoning").value,
       api_key: api ? ($("#f-api-key").value.trim() || null) : null,
       inherit_resources: $("#f-inherit").checked,
       fix_sandbox_mxc: $("#f-mxc").checked,
