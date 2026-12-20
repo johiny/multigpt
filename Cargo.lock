@@ -318,32 +318,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "codex-profiles"
-version = "0.1.0"
-dependencies = [
- "codex-profiles-core",
- "serde",
- "serde_json",
- "tauri",
- "tauri-build",
-]
-
-[[package]]
-name = "codex-profiles-core"
-version = "0.1.0"
-dependencies = [
- "base64 0.22.1",
- "chrono",
- "dirs 6.0.0",
- "serde",
- "serde_json",
- "sysinfo",
- "thiserror 2.0.21",
- "toml_edit 0.22.27",
- "windows-sys 0.59.0",
-]
-
-[[package]]
 name = "combine"
 version = "4.6.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1772,6 +1746,32 @@ dependencies = [
  "serde",
  "thiserror 2.0.21",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "multigpt"
+version = "0.1.0"
+dependencies = [
+ "multigpt-core",
+ "serde",
+ "serde_json",
+ "tauri",
+ "tauri-build",
+]
+
+[[package]]
+name = "multigpt-core"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "chrono",
+ "dirs 6.0.0",
+ "serde",
+ "serde_json",
+ "sysinfo",
+ "thiserror 2.0.21",
+ "toml_edit 0.22.27",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]

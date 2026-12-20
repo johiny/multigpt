@@ -1,5 +1,5 @@
 [package]
-name = "codex-profiles-core"
+name = "multigpt-core"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

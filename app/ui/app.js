@@ -1,4 +1,4 @@
-/* Codex Profiles — UI controller (vanilla JS, no build step). */
+/* MultiGPT — UI controller (vanilla JS, no build step). */
 (() => {
   "use strict";
 

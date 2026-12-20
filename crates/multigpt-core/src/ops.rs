@@ -393,7 +393,7 @@ impl Workspace {
             PathBuf::from(&old_launcher)
         };
         if let Err(err) = launcher::write_launcher(&new_launcher, &exe, id) {
-            eprintln!("codex-profiles: could not write launcher: {err}");
+            eprintln!("multigpt: could not write launcher: {err}");
         }
 
         let now = paths::now_rfc3339();

@@ -1,11 +1,11 @@
-# Codex Profiles
+# MultiGPT
 
 **Open-source, Rust-powered multi-profile manager for the ChatGPT / Codex desktop app.**
 
 Run several isolated ChatGPT / Codex windows side by side — each one with its own
 `CODEX_HOME`, Electron user data, sign-in, API provider, model and launch shortcut.
 
-![Codex Profiles dashboard](docs/screenshot.png)
+![MultiGPT dashboard](docs/screenshot.png)
 
 > Status: **v0.1.0 (early preview, Windows)**. The core library is platform-agnostic;
 > profile launching, process detection, DPAPI secret storage and app auto-detection are
@@ -23,7 +23,7 @@ Rust**, not a code fork. It is inspired by the same workflow (multiple accounts,
 switching, history/account isolation) and keeps compatibility with the original's
 on-disk profile layout so existing profiles can be imported.
 
-Codex Profiles is an independent project. It is **not affiliated with, endorsed by, or
+MultiGPT is an independent project. It is **not affiliated with, endorsed by, or
 sponsored by OpenAI**.
 
 ## Features (v0.1.0)
@@ -53,7 +53,7 @@ sponsored by OpenAI**.
   `%APPDATA%\codex-profile-manager\profiles.json` and references the same profile
   directories (nothing is copied or modified). API keys of imported legacy profiles must
   be re-entered.
-- **Launchers** — each profile gets a `.cmd` in `Desktop\Codex Profiles\` that calls this
+- **Launchers** — each profile gets a `.cmd` in `Desktop\MultiGPT\` that calls this
   app with `--open-profile <id>`.
 - **Process control** — running state is detected by matching the profile's user-data
   directory in process command lines; Stop terminates the profile's process tree.
@@ -78,10 +78,10 @@ sponsored by OpenAI**.
 Requirements: Rust (stable, MSVC toolchain) and the Visual Studio C++ build tools.
 
 ```powershell
-git clone https://github.com/johiny/codex-profiles.git
-cd codex-profiles
-cargo build --release -p codex-profiles
-# executable: target\release\codex-profiles.exe
+git clone https://github.com/johiny/multigpt.git
+cd multigpt
+cargo build --release -p multigpt
+# executable: target\release\multigpt.exe
 ```
 
 Building the full Tauri bundle (installer) additionally needs the Tauri CLI:
@@ -94,8 +94,8 @@ cargo tauri build
 ### Development
 
 ```powershell
-cargo test -p codex-profiles-core   # unit tests for config, secrets, detection, import, identity
-cargo run -p codex-profiles         # opens the desktop UI
+cargo test -p multigpt-core   # unit tests for config, secrets, detection, import, identity
+cargo run -p multigpt         # opens the desktop UI
 ```
 
 The UI is plain HTML/CSS/JavaScript in `app/ui/` (no Node build step); the Rust backend is
@@ -104,7 +104,7 @@ in `app/src-tauri/`.
 ## Usage
 
 1. Install and open the official **ChatGPT / Codex desktop app** at least once.
-2. Launch Codex Profiles. It auto-detects the app (see **Settings** if not).
+2. Launch MultiGPT. It auto-detects the app (see **Settings** if not).
 3. Click **+ New profile**:
    - pick a name and color;
    - choose **ChatGPT account** (sign in inside the new window) or **API key**
@@ -114,14 +114,14 @@ in `app/src-tauri/`.
      from `~/.codex`;
    - leave *Set Windows sandbox to mxc* on (recommended for cloned homes).
 4. Click **Open**. The isolated window starts; sign in or use the API key.
-5. Use the generated `.cmd` in `Desktop\Codex Profiles\` to relaunch it later.
+5. Use the generated `.cmd` in `Desktop\MultiGPT\` to relaunch it later.
 
 ### Migrating from Codex Profile Manager
 
 If `%APPDATA%\codex-profile-manager\profiles.json` exists, the app shows an **Import**
 button. Imported profiles keep using their existing `~/.codex-profiles\<id>\codex-home`
 and `%APPDATA%\Codex Profiles\<id>\user-data` folders — logins and history are preserved.
-Their launchers are rewritten to point at Codex Profiles on the next save.
+Their launchers are rewritten to point at MultiGPT on the next save.
 
 API-key profiles imported from the old manager need their key entered again (the old
 manager's encrypted store is not readable).
@@ -134,9 +134,9 @@ manager's encrypted store is not readable).
 | Isolated Electron state | `ChatGPT.exe --user-data-dir=…\Codex Profiles\<id>\user-data` |
 | Provider config | `~/.codex-profiles/<id>/codex-home/config.toml` edited with `toml_edit` |
 | Sandbox | `[windows] sandbox = "mxc"` (no elevated setup service required) |
-| API key | DPAPI-encrypted blob in `%APPDATA%\codex-profiles\secrets.dat`; injected as env var at launch |
-| Manager state | `%APPDATA%\codex-profiles\profiles.json`, `settings.json` |
-| Launchers | `Desktop\Codex Profiles\<name>.cmd` → `codex-profiles.exe --open-profile <id>` |
+| API key | DPAPI-encrypted blob in `%APPDATA%\multigpt\secrets.dat`; injected as env var at launch |
+| Manager state | `%APPDATA%\multigpt\profiles.json`, `settings.json` |
+| Launchers | `Desktop\MultiGPT\<name>.cmd` → `multigpt.exe --open-profile <id>` |
 | Running detection | Process command lines containing the profile's `--user-data-dir` |
 
 Nothing is shared between profiles except the manager's own store. Each profile has its
@@ -155,7 +155,7 @@ own sign-in state; removing the profile folder removes its login.
 ## Repository layout
 
 ```
-crates/codex-profiles-core/   pure-Rust domain library (profiles, config, detection, secrets, process)
+crates/multigpt-core/   pure-Rust domain library (profiles, config, detection, secrets, process)
 app/src-tauri/                Tauri 2 desktop shell and commands
 app/ui/                       vanilla HTML/CSS/JS interface
 ```

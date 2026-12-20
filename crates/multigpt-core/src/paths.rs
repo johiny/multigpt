@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 pub fn data_dir() -> PathBuf {
     dirs::data_dir()
         .unwrap_or_else(|| home_dir().join("AppData").join("Roaming"))
-        .join("codex-profiles")
+        .join("multigpt")
 }
 
 pub fn home_dir() -> PathBuf {
@@ -33,7 +33,7 @@ pub fn desktop_dir() -> PathBuf {
 }
 
 pub fn launcher_dir() -> PathBuf {
-    desktop_dir().join("Codex Profiles")
+    desktop_dir().join("MultiGPT")
 }
 
 /// The Codex Profile Manager (Electron) store, used for one-click import.

@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/codex-profiles-core", "app/src-tauri"]
+members = ["crates/multigpt-core", "app/src-tauri"]
 resolver = "2"
 
 [workspace.package]
@@ -7,7 +7,7 @@ version = "0.1.0"
 edition = "2021"
 license = "MIT"
 authors = ["Johiny"]
-repository = "https://github.com/johiny/codex-profiles"
+repository = "https://github.com/johiny/multigpt"
 
 [profile.release]
 lto = "thin"

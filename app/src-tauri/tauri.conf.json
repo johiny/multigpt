@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Codex Profiles",
+  "productName": "MultiGPT",
   "version": "0.1.0",
-  "identifier": "dev.johiny.codex-profiles",
+  "identifier": "dev.johiny.multigpt",
   "build": {
     "frontendDist": "../ui"
   },
@@ -11,7 +11,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "Codex Profiles",
+        "title": "MultiGPT",
         "width": 1180,
         "height": 760,
         "minWidth": 960,

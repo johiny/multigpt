@@ -4,8 +4,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Mutex;
 
-use codex_profiles_core::detect::detect_codex_app;
-use codex_profiles_core::{Detection, ProfileInput, UiState, Workspace};
+use multigpt_core::detect::detect_codex_app;
+use multigpt_core::{Detection, ProfileInput, UiState, Workspace};
 use serde::Deserialize;
 use tauri::State;
 
@@ -179,12 +179,12 @@ fn open_path(path: String) -> Result<(), String> {
     Ok(())
 }
 
-/// Launcher shortcut entry point: `codex-profiles --open-profile <id>`.
+/// Launcher shortcut entry point: `multigpt --open-profile <id>`.
 fn handle_cli() -> Option<i32> {
     let args: Vec<String> = std::env::args().collect();
     let index = args.iter().position(|arg| arg == "--open-profile")?;
     let Some(id) = args.get(index + 1) else {
-        eprintln!("codex-profiles: missing profile id after --open-profile");
+        eprintln!("multigpt: missing profile id after --open-profile");
         return Some(2);
     };
     let mut ws = Workspace::load();
@@ -192,7 +192,7 @@ fn handle_cli() -> Option<i32> {
     match ws.launch_profile(id, &detection) {
         Ok(_) => Some(0),
         Err(err) => {
-            eprintln!("codex-profiles: {err}");
+            eprintln!("multigpt: {err}");
             Some(1)
         }
     }
