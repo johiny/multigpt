@@ -35,20 +35,15 @@ pub struct Workspace {
     pub secrets: SecretFile,
 }
 
-fn read_json_or_default<T>(path: &Path) -> T
-where
-    T: serde::de::DeserializeOwned + Default,
-{
-    match std::fs::read_to_string(path) {
-        Ok(raw) => match serde_json::from_str::<T>(&raw) {
-            Ok(value) => value,
-            Err(_) => {
-                let _ = std::fs::copy(path, path.with_extension("json.corrupt"));
-                T::default()
-            }
-        },
-        Err(_) => T::default(),
-    }
+pub(crate) fn read_json_or_default<T: serde::de::DeserializeOwned + Default>(path: &Path) -> Result<T> {
+    let raw = match std::fs::read(path) {
+        Ok(raw) => raw,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(T::default()),
+        Err(e) => return Err(Error::msg(format!("Cannot read {}: {e}", path.display()))),
+    };
+    serde_json::from_slice(&raw).map_err(|e| Error::msg(format!(
+        "Cannot load {}: {e}. Restore the file and restart MultiGPT.", path.display()
+    )))
 }
 
 fn write_json<T: serde::Serialize>(path: &Path, value: &T) -> Result<()> {
@@ -82,6 +77,10 @@ fn validate_name(input: &str) -> Result<String> {
         return Err(Error::msg("Profile name is too long (max 80 characters)"));
     }
     Ok(name.to_string())
+}
+
+fn endpoint_changed(old: &ProviderConfig, new: &ProviderConfig) -> bool {
+    old.kind != new.kind || old.base_url.trim() != new.base_url.trim()
 }
 
 fn normalized_provider(input: &ProfileInput) -> Result<ProviderConfig> {
@@ -194,15 +193,15 @@ fn inherit_resources(source_home: &Path, target_home: &Path) {
 }
 
 impl Workspace {
-    pub fn load() -> Self {
+    pub fn load() -> Result<Self> {
         let data_dir = paths::data_dir();
         let profiles_path = data_dir.join("profiles.json");
         let settings_path = data_dir.join("settings.json");
         let secrets_path = data_dir.join("secrets.dat");
-        let data: ProfilesFile = read_json_or_default(&profiles_path);
-        let settings: Settings = read_json_or_default(&settings_path);
-        let secrets = SecretFile::load(&secrets_path);
-        Self {
+        let data: ProfilesFile = read_json_or_default(&profiles_path)?;
+        let settings: Settings = read_json_or_default(&settings_path)?;
+        let secrets = SecretFile::load(&secrets_path)?;
+        Ok(Self {
             data_dir,
             profiles_path,
             settings_path,
@@ -210,7 +209,7 @@ impl Workspace {
             data,
             settings,
             secrets,
-        }
+        })
     }
 
     pub fn save_profiles(&self) -> Result<()> {
@@ -240,12 +239,17 @@ impl Workspace {
     }
 
     pub fn ui_state(&self, detection: &Detection) -> UiState {
+        let index = if self.data.profiles.is_empty() {
+            process::ProcessIndex::default()
+        } else {
+            process::ProcessIndex::scan()
+        };
         let profiles = self
             .data
             .profiles
             .iter()
             .map(|p| {
-                let pids = process::running_pids(&p.user_data_dir);
+                let pids = index.pids(&p.user_data_dir);
                 let config_path = Path::new(&p.codex_home).join("config.toml");
                 let sandbox_mode = config::sandbox_mode(&config_path);
                 ProfileView {
@@ -311,10 +315,7 @@ impl Workspace {
             input.fix_sandbox_mxc,
         )?;
 
-        let launcher_path = paths::launcher_dir().join(launcher::launcher_file_name(&name));
-        let exe = std::env::current_exe()
-            .map_err(|e| Error::msg(format!("Cannot resolve manager executable: {e}")))?;
-        launcher::write_launcher(&launcher_path, &exe, &id)?;
+        let launcher_path = launcher::create(&paths::launcher_dir(), &name, &id)?;
 
         let now = paths::now_rfc3339();
         let profile = Profile {
@@ -360,41 +361,50 @@ impl Workspace {
             return Err(Error::msg("Profile not found"));
         };
 
-        let old_name = self.data.profiles[index].name.clone();
-        let old_launcher = self.data.profiles[index].launcher_path.clone();
+        let old = &self.data.profiles[index];
+        let key = input.api_key.as_deref().map(str::trim).filter(|k| !k.is_empty());
+        let changed = input.auth_mode == AuthMode::ApiKey && endpoint_changed(&old.provider, &provider);
+        if changed && self.secrets.has(id) && key.is_none() {
+            return Err(Error::msg("Enter a new API key when changing provider or base URL."));
+        }
+        let old_name = old.name.clone();
+        let old_launcher = old.launcher_path.clone();
         let codex_home = PathBuf::from(&self.data.profiles[index].codex_home);
         paths::ensure_dir(&codex_home)?;
+        let previous = if changed && self.secrets.has(id) {
+            // A crash during an endpoint change must never expose the old key to the new provider.
+            let previous = self.secrets.clone();
+            self.secrets.remove(&self.secrets_path, id)?;
+            Some(previous)
+        } else {
+            None
+        };
         let config_path = codex_home.join("config.toml");
-        config::apply_profile_config(
+        if let Err(err) = config::apply_profile_config(
             &config_path,
             &provider,
             input.auth_mode,
             input.fix_sandbox_mxc,
-        )?;
+        ) {
+            if let Some(previous) = previous {
+                previous.save(&self.secrets_path)?;
+                self.secrets = previous;
+            }
+            return Err(err);
+        }
 
         if input.auth_mode == AuthMode::ChatGptAccount {
             self.secrets.remove(&self.secrets_path, id)?;
-        } else if let Some(key) = input.api_key.as_deref().map(str::trim).filter(|k| !k.is_empty()) {
-            self.secrets.set(&self.secrets_path, id, key)?;
         }
 
-        let exe = std::env::current_exe()
-            .map_err(|e| Error::msg(format!("Cannot resolve manager executable: {e}")))?;
-        let new_launcher = if old_launcher.is_empty() || old_name != name {
-            let path = paths::launcher_dir().join(launcher::launcher_file_name(&name));
-            let old_path = Path::new(&old_launcher);
-            if old_launcher != path.to_string_lossy()
-                && old_path.parent() == Some(paths::launcher_dir().as_path())
-            {
-                let _ = std::fs::remove_file(old_path);
-            }
-            path
+        let dir = paths::launcher_dir();
+        let old_path = Path::new(&old_launcher);
+        let replace = old_name != name && launcher::owned(old_path, &dir, id);
+        let new_launcher = if replace || old_launcher.is_empty() {
+            launcher::create(&dir, &name, id)?
         } else {
-            PathBuf::from(&old_launcher)
+            old_path.to_path_buf()
         };
-        if let Err(err) = launcher::write_launcher(&new_launcher, &exe, id) {
-            eprintln!("multigpt: could not write launcher: {err}");
-        }
 
         let now = paths::now_rfc3339();
         let profile = &mut self.data.profiles[index];
@@ -412,6 +422,14 @@ impl Workspace {
         }
         let updated = profile.clone();
         self.save_profiles()?;
+        if replace {
+            let _ = std::fs::remove_file(old_path);
+        }
+        if input.auth_mode == AuthMode::ApiKey {
+            if let Some(key) = key {
+                self.secrets.set(&self.secrets_path, id, key)?;
+            }
+        }
         Ok(updated)
     }
 
@@ -441,23 +459,26 @@ impl Workspace {
         Ok(pid)
     }
 
+    pub fn record_switch(&mut self, id: &str) -> Result<()> {
+        let profile = self.data.profiles.iter_mut().find(|p| p.id == id)
+            .ok_or_else(|| Error::msg("Profile not found"))?;
+        profile.last_launched_at = Some(paths::now_rfc3339());
+        self.save_profiles()
+    }
+
     pub fn stop_profile(&mut self, id: &str) -> Result<u32> {
         let Some(index) = self.data.profiles.iter().position(|p| p.id == id) else {
             return Err(Error::msg("Profile not found"));
         };
-        let mut pids = process::running_pids(&self.data.profiles[index].user_data_dir);
+        let dir = &self.data.profiles[index].user_data_dir;
+        let pids = process::running_pids(dir);
         if pids.is_empty() {
-            if let Some(pid) = self.data.profiles[index].last_pid {
-                if pid != 0 {
-                    pids.push(pid);
-                }
-            }
+            return Err(Error::msg("No matching ChatGPT or Codex process found."));
         }
-        let stopped = if pids.is_empty() {
-            0
-        } else {
-            process::stop(&pids)
-        };
+        let stopped = process::stop(&pids);
+        if stopped == 0 || !process::running_pids(dir).is_empty() {
+            return Err(Error::msg("Could not confirm that the profile stopped."));
+        }
         self.data.profiles[index].last_pid = None;
         self.save_profiles()?;
         Ok(stopped)
@@ -482,38 +503,37 @@ impl Workspace {
         }
         let mut removed = Vec::new();
         if delete_data {
-            let allowed: [(PathBuf, &str); 2] = [
-                (PathBuf::from(&profile.codex_home), "codex_home"),
-                (PathBuf::from(&profile.user_data_dir), "user_data_dir"),
+            let dirs = [
+                (Path::new(&profile.codex_home), paths::codex_profiles_root(), "codex-home"),
+                (Path::new(&profile.user_data_dir), paths::user_data_root(), "user-data"),
             ];
-            for (dir, _) in allowed {
-                if dir.as_os_str().is_empty() || !dir.exists() {
+            // Validate both paths before touching either directory.
+            for (dir, root, leaf) in &dirs {
+                if !dir.try_exists()? {
                     continue;
                 }
-                let within_codex_profiles =
-                    paths::is_within(&dir, &paths::codex_profiles_root());
-                let within_user_data = paths::is_within(&dir, &paths::user_data_root());
-                if !within_codex_profiles && !within_user_data {
-                    continue;
+                let target = dir.canonicalize()?;
+                let shared = self.data.profiles.iter().filter(|other| other.id != id).any(|other| {
+                    [&other.codex_home, &other.user_data_dir].into_iter().any(|path| {
+                        Path::new(path).canonicalize().is_ok_and(|p| p.starts_with(&target) || target.starts_with(p))
+                    })
+                });
+                if shared || !paths::managed_dir(dir, root, id, leaf) {
+                    return Err(Error::msg("Data is shared or outside this profile. Remove the profile without deleting files."));
                 }
-                if dir == paths::default_codex_home() || dir == paths::home_dir() {
-                    continue;
-                }
-                if std::fs::remove_dir_all(&dir).is_ok() {
+            }
+            for (dir, _, _) in dirs {
+                if dir.try_exists()? {
+                    std::fs::remove_dir_all(dir)?;
                     removed.push(dir.to_string_lossy().into_owned());
-                    // Clean up the now-empty per-profile parent folder when possible.
                     if let Some(parent) = dir.parent() {
-                        if parent != paths::codex_profiles_root().as_path()
-                            && parent != paths::user_data_root().as_path()
-                        {
-                            let _ = std::fs::remove_dir(parent);
-                        }
+                        let _ = std::fs::remove_dir(parent);
                     }
                 }
             }
-        }
-        if !profile.launcher_path.is_empty() && Path::new(&profile.launcher_path).is_file() {
-            if std::fs::remove_file(&profile.launcher_path).is_ok() {
+            let path = Path::new(&profile.launcher_path);
+            if launcher::owned(path, &paths::launcher_dir(), id) {
+                std::fs::remove_file(path)?;
                 removed.push(profile.launcher_path.clone());
             }
         }
@@ -730,6 +750,70 @@ fn legacy_to_profile(v: &Value) -> Option<Profile> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn corrupt_files_are_never_treated_as_missing() {
+        let path = std::env::temp_dir().join(format!("multigpt-corrupt-{}.json", std::process::id()));
+        for content in ["{", "{}", "null"] {
+            std::fs::write(&path, content).unwrap();
+            assert!(read_json_or_default::<ProfilesFile>(&path).is_err());
+            assert!(SecretFile::load(&path).is_err());
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), content);
+        }
+        std::fs::remove_file(&path).unwrap();
+        assert!(read_json_or_default::<ProfilesFile>(&path).unwrap().profiles.is_empty());
+    }
+
+    #[test]
+    fn changing_endpoints_requires_fresh_credentials() {
+        let old = ProviderConfig::default_openai_api();
+        let mut new = old.clone();
+        new.model = "other".into();
+        assert!(!endpoint_changed(&old, &new));
+        new.kind = ProviderKind::CustomResponses;
+        assert!(endpoint_changed(&old, &new));
+        let mut changed = new.clone();
+        changed.base_url = "https://example.test".into();
+        assert!(endpoint_changed(&new, &changed));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn failed_provider_edit_preserves_key_and_config() {
+        let dir = std::env::temp_dir().join(format!("multigpt-edit-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let config = dir.join("config.toml");
+        std::fs::write(&config, "[broken").unwrap();
+        let profile = legacy_to_profile(&serde_json::json!({
+            "id": "demo", "name": "Demo",
+            "paths": {"codexHome": dir},
+            "provider": {"type": "official_openai"},
+            "auth": {"mode": "api_key"}
+        })).unwrap();
+        let mut ws = Workspace {
+            data_dir: dir.clone(),
+            profiles_path: dir.join("profiles.json"),
+            settings_path: dir.join("settings.json"),
+            secrets_path: dir.join("secrets.dat"),
+            data: ProfilesFile { profiles: vec![profile], ..Default::default() },
+            settings: Settings::default(),
+            secrets: SecretFile::default(),
+        };
+        ws.secrets.set(&ws.secrets_path, "demo", "old").unwrap();
+        let mut input: ProfileInput = serde_json::from_value(serde_json::json!({
+            "id": "demo", "name": "Demo", "auth_mode": "api_key",
+            "provider_kind": "custom_responses", "base_url": "https://example.test"
+        })).unwrap();
+        assert!(ws.update_profile(&input).unwrap_err().to_string().contains("new API key"));
+        input.api_key = Some("replacement".into());
+        assert!(matches!(ws.update_profile(&input), Err(Error::Toml(_))));
+        let stored = SecretFile::load(&ws.secrets_path).unwrap();
+        assert_eq!(stored.get("demo").as_deref(), Some("old"));
+        assert_eq!(std::fs::read_to_string(&config).unwrap(), "[broken");
+        std::fs::remove_file(config).unwrap();
+        std::fs::remove_file(ws.secrets_path).unwrap();
+        std::fs::remove_dir(dir).unwrap();
+    }
 
     #[test]
     fn legacy_import_maps_fields() {

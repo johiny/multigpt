@@ -107,7 +107,6 @@ pub struct Profile {
 pub struct ProfilesFile {
     #[serde(default = "default_schema_version")]
     pub schema_version: u32,
-    #[serde(default)]
     pub profiles: Vec<Profile>,
 }
 
@@ -196,6 +195,8 @@ pub struct AccountIdentity {
     pub user_id: Option<String>,
     #[serde(default)]
     pub last_refresh: Option<String>,
+    #[serde(default)]
+    pub access_expires_at: Option<i64>,
 }
 
 #[derive(Serialize, Clone, Debug)]

@@ -10,16 +10,12 @@ use crate::error::{Error, Result};
 /// The file only stores base64 ciphertext, never plaintext keys.
 #[derive(Serialize, Deserialize, Default, Debug, Clone)]
 pub struct SecretFile {
-    #[serde(default)]
     entries: BTreeMap<String, String>,
 }
 
 impl SecretFile {
-    pub fn load(path: &Path) -> Self {
-        std::fs::read_to_string(path)
-            .ok()
-            .and_then(|raw| serde_json::from_str(&raw).ok())
-            .unwrap_or_default()
+    pub fn load(path: &Path) -> Result<Self> {
+        crate::ops::read_json_or_default(path)
     }
 
     pub fn has(&self, profile_id: &str) -> bool {
@@ -37,21 +33,26 @@ impl SecretFile {
 
     pub fn set(&mut self, path: &Path, profile_id: &str, secret: &str) -> Result<()> {
         let blob = protect(secret.as_bytes())?;
-        self.entries.insert(
+        let mut next = self.clone();
+        next.entries.insert(
             profile_id.to_string(),
             base64::engine::general_purpose::STANDARD.encode(blob),
         );
-        self.save(path)
+        next.save(path)?;
+        *self = next;
+        Ok(())
     }
 
     pub fn remove(&mut self, path: &Path, profile_id: &str) -> Result<()> {
-        if self.entries.remove(profile_id).is_some() {
-            self.save(path)?;
+        let mut next = self.clone();
+        if next.entries.remove(profile_id).is_some() {
+            next.save(path)?;
+            *self = next;
         }
         Ok(())
     }
 
-    fn save(&self, path: &Path) -> Result<()> {
+    pub(crate) fn save(&self, path: &Path) -> Result<()> {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }
@@ -155,9 +156,14 @@ mod tests {
         let path = dir.join("secrets.dat");
         let mut secrets = SecretFile::default();
         secrets.set(&path, "demo", "sk-test-123").unwrap();
+        let invalid = path.join("not-a-directory");
+        assert!(secrets.remove(&invalid, "demo").is_err());
+        assert!(secrets.has("demo"));
+        assert!(secrets.set(&invalid, "other", "test").is_err());
+        assert!(!secrets.has("other"));
         let raw = std::fs::read_to_string(&path).unwrap();
         assert!(!raw.contains("sk-test-123"), "key must not be stored in plaintext");
-        let reloaded = SecretFile::load(&path);
+        let reloaded = SecretFile::load(&path).unwrap();
         assert_eq!(reloaded.get("demo").as_deref(), Some("sk-test-123"));
         assert!(!reloaded.has("other"));
         let mut reloaded = reloaded;

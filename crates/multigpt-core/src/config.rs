@@ -22,7 +22,7 @@ fn write_document(path: &Path, doc: &DocumentMut) -> Result<()> {
     }
     if path.exists() {
         let backup = path.with_file_name("config.toml.bak");
-        let _ = std::fs::copy(path, backup);
+        std::fs::copy(path, backup)?;
     }
     let tmp = path.with_file_name("config.toml.tmp");
     std::fs::write(&tmp, doc.to_string())?;

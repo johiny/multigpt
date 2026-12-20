@@ -3,5 +3,8 @@
   "identifier": "default",
   "description": "Default capability for the main window",
   "windows": ["main"],
-  "permissions": ["core:default"]
+  "permissions": ["core:default", "core:window:allow-start-dragging",
+    "core:window:allow-minimize", "core:window:allow-hide",
+    "core:window:allow-toggle-maximize", "autostart:allow-is-enabled",
+    "autostart:allow-enable", "autostart:allow-disable"]
 }

@@ -8,45 +8,29 @@
 </head>
 <body>
   <div id="app">
-    <aside class="sidebar">
-      <div class="brand">
-        <img src="icon.png" alt="" class="brand-icon">
-        <div>
-          <div class="brand-name">MultiGPT</div>
-          <div class="brand-sub">Rust edition</div>
-        </div>
-      </div>
-      <nav class="nav">
-        <button class="nav-item active" data-nav="profiles">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6.5A2.5 2.5 0 0 1 6.5 4h3.2a2 2 0 0 1 1.6.8l1 1.2h5.2A2.5 2.5 0 0 1 20 8.5v9A2.5 2.5 0 0 1 17.5 20h-11A2.5 2.5 0 0 1 4 17.5v-11Z"/></svg>
-          Profiles
-        </button>
-        <button class="nav-item" data-nav="settings">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8.6a3.4 3.4 0 1 0 0 6.8 3.4 3.4 0 0 0 0-6.8Zm8.2 4.6v-2.4l-2.2-.6a6 6 0 0 0-.6-1.4l1.1-2-1.7-1.7-2 1.1a6 6 0 0 0-1.4-.6L12.8 3h-2.4l-.6 2.2a6 6 0 0 0-1.4.6l-2-1.1-1.7 1.7 1.1 2a6 6 0 0 0-.6 1.4L3 10.4v2.4l2.2.6a6 6 0 0 0 .6 1.4l-1.1 2 1.7 1.7 2-1.1a6 6 0 0 0 1.4.6l.6 2.2h2.4l.6-2.2a6 6 0 0 0 1.4-.6l2 1.1 1.7-1.7-1.1-2a6 6 0 0 0 .6-1.4l2.2-.6Z"/></svg>
-          Settings
-        </button>
-      </nav>
-      <div class="sidebar-spacer"></div>
-      <div class="sidebar-foot">
-        <button class="ghost-link" id="open-data-dir">Open data folder</button>
-        <div class="version" id="version-label">v0.1.0 · MIT</div>
-      </div>
-    </aside>
-
+    <header class="toolbar" data-tauri-drag-region>
+      <button class="brand" data-open-view="profiles" title="Profiles">
+        <img src="icon.png" alt="" width="32" height="32">MultiGPT
+      </button>
+      <div class="drag" data-tauri-drag-region></div>
+      <button class="icon-btn" id="sync-btn" title="Sync conversations" aria-label="Sync conversations" disabled>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8h17l-5-5M21 16H4l5 5"/></svg>
+      </button>
+      <button class="icon-btn" id="settings-btn" data-open-view="settings" aria-label="Settings" title="Settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8.6a3.4 3.4 0 1 0 0 6.8 3.4 3.4 0 0 0 0-6.8Zm8.2 4.6v-2.4l-2.2-.6a6 6 0 0 0-.6-1.4l1.1-2-1.7-1.7-2 1.1a6 6 0 0 0-1.4-.6L12.8 3h-2.4l-.6 2.2a6 6 0 0 0-1.4.6l-2-1.1-1.7 1.7 1.1 2a6 6 0 0 0-.6 1.4L3 10.4v2.4l2.2.6a6 6 0 0 0 .6 1.4l-1.1 2 1.7 1.7 2-1.1a6 6 0 0 0 1.4.6l.6 2.2h2.4l.6-2.2a6 6 0 0 0 1.4-.6l2 1.1 1.7-1.7-1.1-2a6 6 0 0 0 .6-1.4l2.2-.6Z"/></svg></button>
+      <button class="btn ghost" id="back-btn" data-open-view="profiles" hidden>← Profiles</button>
+      <button class="icon-btn" id="minimize" title="Minimize" aria-label="Minimize"><svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg></button>
+      <button class="icon-btn" id="hide" title="Hide" aria-label="Hide"><svg viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
+    </header>
     <main class="main">
       <div id="view-profiles" class="view">
-        <header class="page-head">
-          <div>
-            <h1>Profiles</h1>
-            <p class="muted">One isolated <code>CODEX_HOME</code>, user-data folder and account per window.</p>
-          </div>
-          <div class="head-actions">
-            <button class="btn ghost" id="import-btn" hidden></button>
-            <button class="btn primary" id="new-btn">+ New profile</button>
-          </div>
-        </header>
+        <h1 id="profile-heading">Choose a profile</h1>
+        <label class="search" hidden>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
+          <input type="search" id="search" aria-label="Search profiles" placeholder="Search profiles" autocomplete="off">
+        </label>
+        <button class="btn ghost" id="import-btn" hidden></button>
         <div id="env-banner" class="banner" hidden></div>
-        <div id="profile-list" class="profile-list"></div>
+        <div id="profile-list" aria-live="polite" class="profile-list"></div>
       </div>
 
       <div id="view-settings" class="view" hidden>
@@ -56,6 +40,23 @@
             <p class="muted">App detection, storage and diagnostics.</p>
           </div>
         </header>
+        <section class="panel">
+          <div class="panel-head"><h2>Preferences</h2></div>
+          <div class="grid-2">
+            <label class="field"><span>Language</span><select id="language"><option value="es">Español</option><option value="en">English</option></select></label>
+            <label class="field"><span>Theme</span><select id="theme"><option value="dark">Dark</option><option value="light">Light</option><option value="system">System</option></select></label>
+          </div>
+          <label class="check"><input type="checkbox" id="recent"><span>Sort by last use, favorites first</span></label>
+          <label class="check"><input type="checkbox" id="privacy"><span>Hide email addresses</span></label>
+          <label class="check"><input type="checkbox" id="autoHide"><span>Hide after switching</span></label>
+          <label class="check"><input type="checkbox" id="startup" disabled><span>Start in the tray with Windows</span></label>
+          <p class="hint">Drag profiles to reorder them. Favorites stay at the top. Ctrl + 1–9 selects a profile in list order.</p>
+        </section>
+        <section class="panel">
+          <div class="panel-head"><h2>Quick switching</h2></div>
+          <p id="shortcut-status"></p>
+          <p class="hint">Closing this window keeps MultiGPT in the system tray. Right-click the tray icon and choose Quit MultiGPT to exit.</p>
+        </section>
         <section class="panel">
           <div class="panel-head">
             <h2>Desktop app</h2>
@@ -92,9 +93,14 @@
           <div class="path-row"><span>Default CODEX_HOME</span><code id="default-home-label"></code><button class="btn ghost small" data-open-dir="home">Open</button></div>
         </section>
 
+        <button class="btn" id="open-data-dir">Open data folder</button>
         <p class="footnote">MultiGPT is an independent, open-source project (MIT). It is not affiliated with or endorsed by OpenAI. <span id="version-label-2"></span></p>
       </div>
     </main>
+    <footer id="actions">
+      <button class="btn primary" id="new-btn"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M12 5v14"/></svg>New profile</button>
+      <div class="keys"><span>↑ ↓</span> Navigate <span>↵</span> Open <span>Esc</span> Hide</div>
+    </footer>
   </div>
 
   <!-- Create / edit profile modal -->
@@ -111,6 +117,10 @@
             <input id="f-name" type="text" maxlength="80" required placeholder="e.g. Work account">
           </label>
 
+          <div class="field">
+            <span>Avatar</span>
+            <div id="avatars"></div>
+          </div>
           <div class="field">
             <span>Color</span>
             <div id="color-swatches" class="swatches"></div>
@@ -202,9 +212,9 @@
         <p id="delete-text"></p>
         <label class="check">
           <input type="checkbox" id="delete-files">
-          <span>Also delete its local data (<code>CODEX_HOME</code>, user data and launcher)</span>
+          <span>Also delete its local data (<code>CODEX_HOME</code>, user data and MultiGPT shortcut)</span>
         </label>
-        <p class="hint">Keeping the files lets you re-import or inspect them later. The account login lives in the <code>CODEX_HOME</code> folder.</p>
+        <p class="hint">The stored API key is removed either way. Imported shortcuts are kept. The account login lives in the <code>CODEX_HOME</code> folder.</p>
       </div>
       <footer class="modal-foot">
         <button type="button" class="btn ghost" data-close="delete-modal">Cancel</button>
@@ -213,7 +223,32 @@
     </div>
   </div>
 
+  <div class="modal-backdrop" id="sync-modal" hidden>
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="sync-title">
+      <header class="modal-head">
+        <h2 id="sync-title">Sync conversations</h2>
+        <button class="icon-btn" data-close="sync-modal" aria-label="Close">&times;</button>
+      </header>
+      <div class="modal-body">
+        <div class="grid-2">
+          <label class="field"><span>From</span><select id="sync-from"></select></label>
+          <label class="field"><span>To</span><select id="sync-to"></select></label>
+        </div>
+        <div id="sync-picker">
+          <label class="field"><input type="search" id="sync-filter" placeholder="Search projects or conversations" aria-label="Search projects or conversations"></label>
+          <div id="sync-list"></div>
+        </div>
+        <p id="sync-message" role="status"></p>
+      </div>
+      <footer class="modal-foot">
+        <button class="btn ghost" id="sync-cancel">Cancel</button>
+        <button class="btn primary" id="sync-submit" disabled>Review</button>
+      </footer>
+    </div>
+  </div>
+
   <div id="toast" class="toast" hidden></div>
+  <script src="language.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

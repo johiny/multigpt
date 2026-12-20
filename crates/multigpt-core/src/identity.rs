@@ -55,7 +55,14 @@ pub fn read_identity(codex_home: &Path) -> Option<AccountIdentity> {
         .and_then(|v| v.as_str())
         .map(str::to_string);
 
+    // This is advisory only. Codex can refresh an expired access token.
+    let access_expires_at = root.pointer("/tokens/access_token")
+        .and_then(Value::as_str)
+        .and_then(decode_jwt_payload)
+        .and_then(|claims| claims.get("exp")?.as_i64());
+
     Some(AccountIdentity {
+        access_expires_at,
         email,
         plan,
         account_id,
@@ -96,10 +103,11 @@ mod tests {
         let token = format!("e30.{payload}.sig");
         let auth = serde_json::json!({
             "last_refresh": "2026-01-01T00:00:00Z",
-            "tokens": { "id_token": token }
+            "tokens": { "id_token": token, "access_token": "e30.eyJleHAiOjEyM30.sig" }
         });
         std::fs::write(dir.join("auth.json"), auth.to_string()).unwrap();
         let id = read_identity(&dir).expect("identity");
+        assert_eq!(id.access_expires_at, Some(123));
         assert_eq!(id.email, "user@example.com");
         assert_eq!(id.plan.as_deref(), Some("plus"));
         assert_eq!(id.account_id.as_deref(), Some("acct-1"));

@@ -9,8 +9,13 @@ use multigpt_core::{Detection, ProfileInput, UiState, Workspace};
 use serde::Deserialize;
 use tauri::State;
 
+mod desktop;
+mod limits;
+mod server;
+mod sync;
+
 struct AppState {
-    ws: Mutex<Workspace>,
+    ws: Result<Mutex<Workspace>, String>,
     detection: Mutex<Option<(String, Detection)>>,
 }
 
@@ -27,17 +32,20 @@ struct DeleteInput {
     delete_data: bool,
 }
 
-fn resolve_detection(state: &AppState) -> Detection {
-    let override_path = state
-        .ws
-        .lock()
-        .map(|ws| ws.settings.app_path_override.clone())
-        .unwrap_or(None);
+impl AppState {
+    fn workspace(&self) -> Result<std::sync::MutexGuard<'_, Workspace>, String> {
+        self.ws.as_ref().map_err(Clone::clone)?.lock()
+            .map_err(|_| "Internal state lock was poisoned".to_string())
+    }
+}
+
+fn resolve_detection(state: &AppState) -> Result<Detection, String> {
+    let override_path = state.workspace()?.settings.app_path_override.clone();
     let key = override_path.clone().unwrap_or_default();
     if let Ok(cache) = state.detection.lock() {
         if let Some((cached_key, detection)) = cache.as_ref() {
             if *cached_key == key {
-                return detection.clone();
+                return Ok(detection.clone());
             }
         }
     }
@@ -45,15 +53,12 @@ fn resolve_detection(state: &AppState) -> Detection {
     if let Ok(mut cache) = state.detection.lock() {
         *cache = Some((key, detection.clone()));
     }
-    detection
+    Ok(detection)
 }
 
 fn build_state(state: &AppState) -> Result<UiState, String> {
-    let detection = resolve_detection(state);
-    let ws = state
-        .ws
-        .lock()
-        .map_err(|_| "Internal state lock was poisoned".to_string())?;
+    let detection = resolve_detection(state)?;
+    let ws = state.workspace()?;
     Ok(ws.ui_state(&detection))
 }
 
@@ -72,50 +77,36 @@ fn refresh_detection(state: State<'_, AppState>) -> Result<UiState, String> {
 }
 
 #[tauri::command]
-fn save_profile(state: State<'_, AppState>, input: ProfileInput) -> Result<UiState, String> {
+fn save_profile(app: tauri::AppHandle, state: State<'_, AppState>, input: ProfileInput) -> Result<UiState, String> {
     {
-        let mut ws = state
-            .ws
-            .lock()
-            .map_err(|_| "Internal state lock was poisoned".to_string())?;
+        let mut ws = state.workspace()?;
         ws.save_profile(input).map_err(|e| e.to_string())?;
     }
+    desktop::refresh_menu(&app);
     build_state(&state)
 }
 
 #[tauri::command]
-fn delete_profile(state: State<'_, AppState>, input: DeleteInput) -> Result<UiState, String> {
+fn delete_profile(app: tauri::AppHandle, state: State<'_, AppState>, input: DeleteInput) -> Result<UiState, String> {
     {
-        let mut ws = state
-            .ws
-            .lock()
-            .map_err(|_| "Internal state lock was poisoned".to_string())?;
+        let mut ws = state.workspace()?;
         ws.delete_profile(&input.id, input.delete_data)
             .map_err(|e| e.to_string())?;
     }
+    desktop::refresh_menu(&app);
     build_state(&state)
 }
 
 #[tauri::command]
 fn launch_profile(state: State<'_, AppState>, id: String) -> Result<UiState, String> {
-    let detection = resolve_detection(&state);
-    {
-        let mut ws = state
-            .ws
-            .lock()
-            .map_err(|_| "Internal state lock was poisoned".to_string())?;
-        ws.launch_profile(&id, &detection).map_err(|e| e.to_string())?;
-    }
+    activate(&state, &id)?;
     build_state(&state)
 }
 
 #[tauri::command]
 fn stop_profile(state: State<'_, AppState>, id: String) -> Result<UiState, String> {
     {
-        let mut ws = state
-            .ws
-            .lock()
-            .map_err(|_| "Internal state lock was poisoned".to_string())?;
+        let mut ws = state.workspace()?;
         ws.stop_profile(&id).map_err(|e| e.to_string())?;
     }
     build_state(&state)
@@ -124,34 +115,26 @@ fn stop_profile(state: State<'_, AppState>, id: String) -> Result<UiState, Strin
 #[tauri::command]
 fn repair_sandbox(state: State<'_, AppState>, id: String) -> Result<UiState, String> {
     {
-        let mut ws = state
-            .ws
-            .lock()
-            .map_err(|_| "Internal state lock was poisoned".to_string())?;
+        let mut ws = state.workspace()?;
         ws.repair_sandbox(&id).map_err(|e| e.to_string())?;
     }
     build_state(&state)
 }
 
 #[tauri::command]
-fn import_manager(state: State<'_, AppState>) -> Result<UiState, String> {
+fn import_manager(app: tauri::AppHandle, state: State<'_, AppState>) -> Result<UiState, String> {
     {
-        let mut ws = state
-            .ws
-            .lock()
-            .map_err(|_| "Internal state lock was poisoned".to_string())?;
+        let mut ws = state.workspace()?;
         ws.import_manager_profiles().map_err(|e| e.to_string())?;
     }
+    desktop::refresh_menu(&app);
     build_state(&state)
 }
 
 #[tauri::command]
 fn save_settings(state: State<'_, AppState>, input: SettingsInput) -> Result<UiState, String> {
     {
-        let mut ws = state
-            .ws
-            .lock()
-            .map_err(|_| "Internal state lock was poisoned".to_string())?;
+        let mut ws = state.workspace()?;
         ws.set_app_path_override(input.app_path_override)
             .map_err(|e| e.to_string())?;
     }
@@ -179,36 +162,47 @@ fn open_path(path: String) -> Result<(), String> {
     Ok(())
 }
 
-/// Launcher shortcut entry point: `multigpt --open-profile <id>`.
-fn handle_cli() -> Option<i32> {
-    let args: Vec<String> = std::env::args().collect();
-    let index = args.iter().position(|arg| arg == "--open-profile")?;
-    let Some(id) = args.get(index + 1) else {
-        eprintln!("multigpt: missing profile id after --open-profile");
-        return Some(2);
-    };
-    let mut ws = Workspace::load();
-    let detection = detect_codex_app(ws.settings.app_path_override.as_deref());
-    match ws.launch_profile(id, &detection) {
-        Ok(_) => Some(0),
-        Err(err) => {
-            eprintln!("multigpt: {err}");
-            Some(1)
-        }
+fn activate(state: &AppState, id: &str) -> Result<(), String> {
+    let detection = resolve_detection(state)?;
+    let mut ws = state.workspace()?;
+    let profile = ws.profile(id).ok_or("Profile not found")?;
+    let pids = multigpt_core::process::running_pids(&profile.user_data_dir);
+    if !pids.is_empty() {
+        desktop::focus_profile(&pids)?;
+        return ws.record_switch(id).map_err(|e| e.to_string());
     }
+    ws.launch_profile(id, &detection).map_err(|e| e.to_string())?;
+    Ok(())
 }
 
 fn main() {
-    if let Some(code) = handle_cli() {
-        std::process::exit(code);
-    }
-
     tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, args, _| {
+            let handle = app.clone();
+            let _ = app.run_on_main_thread(move || desktop::open(&handle, args));
+        }))
+        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
+        .plugin(tauri_plugin_autostart::Builder::new().arg("--tray").build())
+        .plugin(tauri_plugin_window_state::Builder::default()
+            .with_state_flags(tauri_plugin_window_state::StateFlags::SIZE
+                | tauri_plugin_window_state::StateFlags::POSITION)
+            .build())
+        .setup(|app| {
+            desktop::setup(app)?;
+            if !std::env::args().any(|arg| arg == "--tray") {
+                desktop::open(app.handle(), std::env::args().collect());
+            }
+            Ok(())
+        })
         .manage(AppState {
-            ws: Mutex::new(Workspace::load()),
+            ws: Workspace::load().map(Mutex::new).map_err(|e| e.to_string()),
             detection: Mutex::new(None),
         })
         .invoke_handler(tauri::generate_handler![
+            desktop::desktop_status,
+            limits::read_limits,
+            sync::sync_catalog,
+            sync::sync_copy,
             get_state,
             refresh_detection,
             save_profile,

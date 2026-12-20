@@ -21,38 +21,58 @@ fn hidden_command(program: &str, args: &[&str]) -> Command {
     cmd
 }
 
-/// Find running processes whose command line contains the profile's user-data directory.
-pub fn running_pids(user_data_dir: &str) -> Vec<u32> {
-    let needle = paths::normalize_for_match(user_data_dir);
-    if needle.is_empty() {
-        return Vec::new();
+#[derive(Default)]
+pub struct ProcessIndex(std::collections::HashMap<String, Vec<u32>>);
+
+fn directory_key(path: &str) -> String {
+    paths::normalize_for_match(path.trim_matches('"')).trim_end_matches('\\').to_owned()
+}
+
+impl ProcessIndex {
+    pub fn scan() -> Self {
+        let mut sys = System::new();
+        sys.refresh_processes_specifics(
+            ProcessesToUpdate::All,
+            true,
+            ProcessRefreshKind::nothing().with_cmd(UpdateKind::OnlyIfNotSet),
+        );
+        let mut index = Self::default();
+        for (pid, process) in sys.processes() {
+            index.record(pid.as_u32(), &process.name().to_string_lossy(),
+                process.cmd().iter().filter_map(|arg| arg.to_str()));
+        }
+        index
     }
-    let mut sys = System::new();
-    // `refresh_processes` does not load command lines; request them explicitly.
-    sys.refresh_processes_specifics(
-        ProcessesToUpdate::All,
-        true,
-        ProcessRefreshKind::nothing().with_cmd(UpdateKind::OnlyIfNotSet),
-    );
-    let mut pids: Vec<u32> = sys
-        .processes()
-        .iter()
-        .filter_map(|(pid, process)| {
-            let joined = process
-                .cmd()
-                .iter()
-                .map(|s| s.to_string_lossy())
-                .collect::<Vec<_>>()
-                .join(" ");
-            if paths::normalize_for_match(&joined).contains(&needle) {
-                Some(pid.as_u32())
+
+    fn record<'a>(&mut self, pid: u32, name: &str, mut args: impl Iterator<Item = &'a str>) {
+        if !name.eq_ignore_ascii_case("chatgpt.exe") && !name.eq_ignore_ascii_case("codex.exe") {
+            return;
+        }
+        while let Some(arg) = args.next() {
+            let dir = if arg == "--user-data-dir" {
+                args.next()
             } else {
-                None
+                arg.strip_prefix("--user-data-dir=")
+            };
+            if let Some(path) = dir {
+                let key = directory_key(path);
+                if !key.is_empty() {
+                    self.0.entry(key).or_default().push(pid);
+                }
+                break;
             }
-        })
-        .collect();
-    pids.sort_unstable();
-    pids
+        }
+    }
+
+    pub fn pids(&self, dir: &str) -> Vec<u32> {
+        let mut ids = self.0.get(&directory_key(dir)).cloned().unwrap_or_default();
+        ids.sort_unstable();
+        ids
+    }
+}
+
+pub fn running_pids(dir: &str) -> Vec<u32> {
+    ProcessIndex::scan().pids(dir)
 }
 
 /// Launch the desktop app for a profile with an isolated `CODEX_HOME` and `--user-data-dir`.
@@ -111,4 +131,21 @@ pub fn stop(pids: &[u32]) -> u32 {
         }
     }
     stopped
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_exact_profile_arguments_match() {
+        let mut index = ProcessIndex::default();
+        index.record(4, "ChatGPT.exe", [r"--user-data-dir=C:\My Profiles\one"].into_iter());
+        index.record(2, "CODEX.EXE", ["--user-data-dir", "c:/my profiles/one/"].into_iter());
+        index.record(5, "ChatGPT.exe", ["--user-data-dir=c:/my profiles/one-2"].into_iter());
+        index.record(6, "ChatGPT.exe", ["--log=c:/my profiles/one"].into_iter());
+        index.record(7, "editor.exe", ["--user-data-dir=c:/my profiles/one"].into_iter());
+        assert_eq!(index.pids("C:/My Profiles/ONE"), vec![2, 4]);
+        assert!(index.pids("").is_empty());
+    }
 }

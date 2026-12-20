@@ -69,12 +69,12 @@ pub fn slugify(input: &str) -> String {
 /// Make `candidate` unique given the currently used ids.
 pub fn unique_id(base: &str, used: &[String]) -> String {
     let base = if base.is_empty() { "profile" } else { base };
-    if !used.iter().any(|u| u == base) {
+    if !used.iter().any(|u| u.eq_ignore_ascii_case(base)) {
         return base.to_string();
     }
     for n in 2..10_000 {
         let candidate = format!("{base}-{n}");
-        if !used.iter().any(|u| u == &candidate) {
+        if !used.iter().any(|u| u.eq_ignore_ascii_case(&candidate)) {
             return candidate;
         }
     }
@@ -110,9 +110,32 @@ pub fn ensure_dir(path: &Path) -> std::io::Result<()> {
     std::fs::create_dir_all(path)
 }
 
-/// Return `true` when `child` is located inside `parent` (both canonicalized when possible).
-pub fn is_within(child: &Path, parent: &Path) -> bool {
-    let child = std::fs::canonicalize(child).unwrap_or_else(|_| child.to_path_buf());
-    let parent = std::fs::canonicalize(parent).unwrap_or_else(|_| parent.to_path_buf());
-    child.starts_with(parent)
+/// Require the exact profile layout, including after resolving junctions.
+pub fn managed_dir(dir: &Path, root: &Path, id: &str, leaf: &str) -> bool {
+    if !matches!(Path::new(id).components().collect::<Vec<_>>().as_slice(),
+        [std::path::Component::Normal(name)] if *name == std::ffi::OsStr::new(id)) {
+        return false;
+    }
+    dir == root.join(id).join(leaf)
+        && matches!((dir.canonicalize(), root.canonicalize()),
+            (Ok(actual), Ok(base)) if actual == base.join(id).join(leaf))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_exact_managed_children_can_be_removed() {
+        let root = std::env::temp_dir().join(format!("multigpt-layout-{}", std::process::id()));
+        let dir = root.join("a").join("user-data");
+        std::fs::create_dir_all(&dir).unwrap();
+        assert!(managed_dir(&dir, &root, "a", "user-data"));
+        assert!(!managed_dir(&root, &root, "a", "user-data"));
+        assert!(!managed_dir(&dir, &root, "b", "user-data"));
+        assert!(!managed_dir(&dir, &root, "../a", "user-data"));
+        std::fs::remove_dir(&dir).unwrap();
+        std::fs::remove_dir(dir.parent().unwrap()).unwrap();
+        std::fs::remove_dir(root).unwrap();
+    }
 }
