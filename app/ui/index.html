@@ -1,0 +1,219 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Codex Profiles</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div id="app">
+    <aside class="sidebar">
+      <div class="brand">
+        <img src="icon.png" alt="" class="brand-icon">
+        <div>
+          <div class="brand-name">Codex Profiles</div>
+          <div class="brand-sub">Rust edition</div>
+        </div>
+      </div>
+      <nav class="nav">
+        <button class="nav-item active" data-nav="profiles">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6.5A2.5 2.5 0 0 1 6.5 4h3.2a2 2 0 0 1 1.6.8l1 1.2h5.2A2.5 2.5 0 0 1 20 8.5v9A2.5 2.5 0 0 1 17.5 20h-11A2.5 2.5 0 0 1 4 17.5v-11Z"/></svg>
+          Profiles
+        </button>
+        <button class="nav-item" data-nav="settings">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8.6a3.4 3.4 0 1 0 0 6.8 3.4 3.4 0 0 0 0-6.8Zm8.2 4.6v-2.4l-2.2-.6a6 6 0 0 0-.6-1.4l1.1-2-1.7-1.7-2 1.1a6 6 0 0 0-1.4-.6L12.8 3h-2.4l-.6 2.2a6 6 0 0 0-1.4.6l-2-1.1-1.7 1.7 1.1 2a6 6 0 0 0-.6 1.4L3 10.4v2.4l2.2.6a6 6 0 0 0 .6 1.4l-1.1 2 1.7 1.7 2-1.1a6 6 0 0 0 1.4.6l.6 2.2h2.4l.6-2.2a6 6 0 0 0 1.4-.6l2 1.1 1.7-1.7-1.1-2a6 6 0 0 0 .6-1.4l2.2-.6Z"/></svg>
+          Settings
+        </button>
+      </nav>
+      <div class="sidebar-spacer"></div>
+      <div class="sidebar-foot">
+        <button class="ghost-link" id="open-data-dir">Open data folder</button>
+        <div class="version" id="version-label">v0.1.0 · MIT</div>
+      </div>
+    </aside>
+
+    <main class="main">
+      <div id="view-profiles" class="view">
+        <header class="page-head">
+          <div>
+            <h1>Profiles</h1>
+            <p class="muted">One isolated <code>CODEX_HOME</code>, user-data folder and account per window.</p>
+          </div>
+          <div class="head-actions">
+            <button class="btn ghost" id="import-btn" hidden></button>
+            <button class="btn primary" id="new-btn">+ New profile</button>
+          </div>
+        </header>
+        <div id="env-banner" class="banner" hidden></div>
+        <div id="profile-list" class="profile-list"></div>
+      </div>
+
+      <div id="view-settings" class="view" hidden>
+        <header class="page-head">
+          <div>
+            <h1>Settings</h1>
+            <p class="muted">App detection, storage and diagnostics.</p>
+          </div>
+        </header>
+        <section class="panel">
+          <div class="panel-head">
+            <h2>Desktop app</h2>
+            <button class="btn ghost" id="redetect-btn">Re-detect</button>
+          </div>
+          <div id="detection-box" class="detect-box"></div>
+          <div class="field" style="margin-top:16px">
+            <label for="override-input">Override path</label>
+            <div class="inline-field">
+              <input id="override-input" type="text" spellcheck="false" placeholder="Auto-detect (Store package or installed app)">
+              <button class="btn" id="save-override-btn">Save</button>
+              <button class="btn ghost" id="clear-override-btn">Auto</button>
+            </div>
+            <p class="hint">Point to <code>ChatGPT.exe</code>, its <code>app</code> folder, or a Microsoft Store package root. Leave empty for auto-detection.</p>
+          </div>
+        </section>
+
+        <section class="panel">
+          <div class="panel-head">
+            <h2>Import from Codex Profile Manager</h2>
+          </div>
+          <p class="muted small">Reuse profiles, logins and history folders from the Electron app <code>JqyModi/codex-multi-launcher</code>. Nothing is copied or modified: this app references the same <code>CODEX_HOME</code> and user-data directories. API keys are not imported; re-enter them if a profile needs one.</p>
+          <button class="btn" id="import-btn-settings">Import profiles</button>
+        </section>
+
+        <section class="panel">
+          <div class="panel-head"><h2>Diagnostics</h2></div>
+          <ul class="diag" id="diag-list"></ul>
+        </section>
+
+        <section class="panel">
+          <div class="panel-head"><h2>Storage</h2></div>
+          <div class="path-row"><span>App data</span><code id="data-dir-label"></code><button class="btn ghost small" data-open-dir="data">Open</button></div>
+          <div class="path-row"><span>Default CODEX_HOME</span><code id="default-home-label"></code><button class="btn ghost small" data-open-dir="home">Open</button></div>
+        </section>
+
+        <p class="footnote">Codex Profiles is an independent, open-source project (MIT). It is not affiliated with or endorsed by OpenAI. <span id="version-label-2"></span></p>
+      </div>
+    </main>
+  </div>
+
+  <!-- Create / edit profile modal -->
+  <div class="modal-backdrop" id="profile-modal" hidden>
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="profile-modal-title">
+      <header class="modal-head">
+        <h2 id="profile-modal-title">New profile</h2>
+        <button type="button" class="icon-btn" data-close="profile-modal" aria-label="Close">&times;</button>
+      </header>
+      <form id="profile-form" autocomplete="off" novalidate>
+        <div class="form-scroll">
+          <label class="field">
+            <span>Name</span>
+            <input id="f-name" type="text" maxlength="80" required placeholder="e.g. Work account">
+          </label>
+
+          <div class="field">
+            <span>Color</span>
+            <div id="color-swatches" class="swatches"></div>
+          </div>
+
+          <div class="field">
+            <span>Authentication</span>
+            <div class="segmented" id="auth-mode">
+              <button type="button" data-mode="chat_gpt_account">ChatGPT account</button>
+              <button type="button" data-mode="api_key">API key</button>
+            </div>
+            <p class="hint" id="auth-hint"></p>
+          </div>
+
+          <div id="api-fields" hidden>
+            <label class="field">
+              <span>Provider</span>
+              <select id="f-provider-kind">
+                <option value="official_open_ai_api">Official OpenAI API</option>
+                <option value="custom_responses">Custom Responses-compatible API</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>Provider name</span>
+              <input id="f-provider-name" type="text" placeholder="e.g. My proxy">
+            </label>
+            <div id="custom-fields">
+              <label class="field">
+                <span>Base URL</span>
+                <input id="f-base-url" type="text" spellcheck="false" placeholder="https://api.example.com/v1">
+              </label>
+              <label class="field">
+                <span>API key environment variable</span>
+                <input id="f-env-key" type="text" spellcheck="false" placeholder="OPENAI_API_KEY">
+              </label>
+            </div>
+            <label class="field">
+              <span>API key</span>
+              <input id="f-api-key" type="password" spellcheck="false" placeholder="sk-...">
+            </label>
+            <p class="hint" id="api-key-hint"></p>
+          </div>
+
+          <div class="grid-2">
+            <label class="field">
+              <span>Model</span>
+              <input id="f-model" type="text" spellcheck="false" placeholder="gpt-5.2">
+            </label>
+            <label class="field">
+              <span>Reasoning effort</span>
+              <select id="f-reasoning">
+                <option value="minimal">minimal</option>
+                <option value="low">low</option>
+                <option value="medium">medium</option>
+                <option value="high">high</option>
+                <option value="xhigh">xhigh</option>
+              </select>
+            </label>
+          </div>
+
+          <div id="create-extra">
+            <label class="check">
+              <input type="checkbox" id="f-inherit" checked>
+              <span>Inherit plugins, skills, rules and other resources from the default <code>~/.codex</code></span>
+            </label>
+          </div>
+          <label class="check">
+            <input type="checkbox" id="f-mxc" checked>
+            <span>Set Windows sandbox to <code>mxc</code> <span class="muted">(recommended for cloned profiles)</span></span>
+          </label>
+          <p id="form-error" class="form-error" hidden></p>
+        </div>
+        <footer class="modal-foot">
+          <button type="button" class="btn ghost" data-close="profile-modal">Cancel</button>
+          <button type="submit" class="btn primary" id="profile-save-btn">Create profile</button>
+        </footer>
+      </form>
+    </div>
+  </div>
+
+  <!-- Delete confirmation modal -->
+  <div class="modal-backdrop" id="delete-modal" hidden>
+    <div class="modal small" role="dialog" aria-modal="true" aria-labelledby="delete-title">
+      <header class="modal-head">
+        <h2 id="delete-title">Delete profile</h2>
+        <button type="button" class="icon-btn" data-close="delete-modal" aria-label="Close">&times;</button>
+      </header>
+      <div class="modal-body">
+        <p id="delete-text"></p>
+        <label class="check">
+          <input type="checkbox" id="delete-files">
+          <span>Also delete its local data (<code>CODEX_HOME</code>, user data and launcher)</span>
+        </label>
+        <p class="hint">Keeping the files lets you re-import or inspect them later. The account login lives in the <code>CODEX_HOME</code> folder.</p>
+      </div>
+      <footer class="modal-foot">
+        <button type="button" class="btn ghost" data-close="delete-modal">Cancel</button>
+        <button type="button" class="btn danger" id="delete-confirm-btn">Delete profile</button>
+      </footer>
+    </div>
+  </div>
+
+  <div id="toast" class="toast" hidden></div>
+  <script src="app.js"></script>
+</body>
+</html>
