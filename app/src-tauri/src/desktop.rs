@@ -9,13 +9,50 @@ use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 const SHORTCUT: &str = "Ctrl+Alt+G";
 
 pub struct Desktop {
-    shortcut: bool,
+    shortcut: Mutex<(String, bool)>,
     error: Mutex<Option<String>>,
 }
 
 #[tauri::command]
-pub fn desktop_status(state: tauri::State<'_, Desktop>) -> (bool, Option<String>) {
-    (state.shortcut, state.error.lock().ok().and_then(|mut e| e.take()))
+pub fn desktop_status(state: tauri::State<'_, Desktop>) -> (bool, Option<String>, String) {
+    let (keys, active) = state.shortcut.lock().map(|value| value.clone()).unwrap_or_default();
+    (active, state.error.lock().ok().and_then(|mut error| error.take()), keys)
+}
+
+fn valid_shortcut(keys: &str) -> bool {
+    keys.strip_prefix("Ctrl+Alt+").is_some_and(|key| key.len() == 1 && key.as_bytes()[0].is_ascii_uppercase())
+}
+
+fn register(app: &AppHandle, keys: &str) -> bool {
+    app.global_shortcut().on_shortcut(keys, |app, _, event| {
+        if event.state == ShortcutState::Pressed { show(app); }
+    }).is_ok()
+}
+
+#[tauri::command]
+pub fn set_shortcut(app: AppHandle, state: tauri::State<'_, Desktop>, keys: String) -> Result<(), String> {
+    if !valid_shortcut(&keys) { return Err("invalid".into()); }
+    let mut current = state.shortcut.lock().map_err(|_| "busy")?;
+    if current.1 && keys == current.0 { return Ok(()); }
+    let dir = multigpt_core::paths::data_dir();
+    std::fs::create_dir_all(&dir).map_err(|_| "save")?;
+    if !register(&app, &keys) { return Err("taken".into()); }
+    let path = dir.join("shortcut.txt");
+    let tmp = path.with_extension("tmp");
+    if std::fs::write(&tmp, &keys).and_then(|_| std::fs::rename(tmp, &path)).is_err() {
+        let _ = app.global_shortcut().unregister(keys.as_str());
+        return Err("save".into());
+    }
+    if current.1 && app.global_shortcut().unregister(current.0.as_str()).is_err() {
+        let _ = app.global_shortcut().unregister(keys.as_str());
+        let _ = std::fs::write(path, &current.0);
+        return Err("shortcut".into());
+    }
+    if let Some(tray) = app.tray_by_id("main") {
+        let _ = tray.set_tooltip(Some(format!("MultiGPT · {keys}")));
+    }
+    *current = (keys, true);
+    Ok(())
 }
 
 fn show(app: &AppHandle) {
@@ -73,18 +110,17 @@ pub fn refresh_menu(app: &AppHandle) {
 }
 
 pub fn setup(app: &tauri::App) -> tauri::Result<()> {
-    let shortcut = app.global_shortcut().on_shortcut(SHORTCUT, |app, _, event| {
-        if event.state == ShortcutState::Pressed {
-            show(app);
-        }
-    }).is_ok();
-    app.manage(Desktop { shortcut, error: Mutex::new(None) });
+    let keys = std::fs::read_to_string(multigpt_core::paths::data_dir().join("shortcut.txt"))
+        .ok().filter(|keys| valid_shortcut(keys)).unwrap_or_else(|| SHORTCUT.into());
+    let active = register(app.handle(), &keys);
+    let tooltip = if active { format!("MultiGPT · {keys}") } else { "MultiGPT".into() };
+    app.manage(Desktop { shortcut: Mutex::new((keys, active)), error: Mutex::new(None) });
 
     let menu = profile_menu(app.handle())?;
     let icon = app.default_window_icon().expect("bundled application icon").clone();
     TrayIconBuilder::with_id("main")
         .icon(icon.clone())
-        .tooltip(if shortcut { "MultiGPT · Ctrl+Alt+G" } else { "MultiGPT" })
+        .tooltip(tooltip)
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id.as_ref() {
@@ -193,6 +229,15 @@ pub fn focus_profile(_: &[u32]) -> Result<(), String> {
 mod tests {
     use super::*;
     use windows_sys::Win32::UI::WindowsAndMessaging::*;
+
+    #[test]
+    fn only_accepts_supported_hotkeys() {
+        assert!(valid_shortcut(SHORTCUT));
+        assert!(valid_shortcut("Ctrl+Alt+Z"));
+        for other in ["Ctrl+Alt+", "Ctrl+Alt+GG", "Ctrl+Alt+1", "Alt+G", "Ctrl+Alt+ñ"] {
+            assert!(!valid_shortcut(other));
+        }
+    }
 
     #[test]
     fn ignores_unrelated_windows_and_restores_matching_window() {

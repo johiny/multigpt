@@ -1,11 +1,16 @@
 use crate::{server::Server, AppState};
 use multigpt_core::paths::{normalize_for_match, now_rfc3339};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
+use tauri::Manager;
+use multigpt_core::paths::{data_dir, now_millis};
+use std::sync::Mutex;
 use serde_json::{json, Value};
 use std::{collections::{HashMap, HashSet}, fs, io::Write, path::{Path, PathBuf}};
 use uuid::Uuid;
 
 type Result<T> = std::result::Result<T, String>;
+
+mod shared;
 
 #[derive(Serialize)]
 pub struct Catalog {
@@ -13,14 +18,14 @@ pub struct Catalog {
     threads: Vec<Thread>,
 }
 
-#[derive(Serialize)]
-struct Project {
+#[derive(Clone, Deserialize, Serialize)]
+pub struct Project {
     id: String,
     name: String,
     roots: Vec<String>,
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 struct Thread {
     id: String,
     title: String,
@@ -152,8 +157,14 @@ fn fork(dst: &mut Server, dir: &Path, thread: &Thread, turns: &[Value]) -> Resul
     response["thread"]["id"].as_str().map(str::to_owned).ok_or("schema".into())
 }
 
-#[derive(Default, Serialize)]
+#[derive(Default, Deserialize, Serialize)]
+#[serde(default)]
 pub struct Report {
+    updated: usize,
+    added: usize,
+    ahead: usize,
+    conflicts: usize,
+    pending: usize,
     created: usize,
     copied: usize,
     skipped: usize,
@@ -170,6 +181,70 @@ fn roots(p: &Project) -> Vec<String> {
 fn copy(src: &mut Server, dst: &mut Server, dir: &Path,
         projects: Vec<String>, threads: Vec<String>) -> Result<Report> {
     let source = catalog(src)?;
+    transfer(source, src, dst, dir, projects, threads, false)
+}
+
+fn index(dir: &Path) -> Result<HashMap<String,String>> {
+    match fs::read(dir.join("multigpt-copies.json")) {
+        Ok(bytes) => serde_json::from_slice(&bytes).map_err(|_| "index".into()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(HashMap::new()),
+        Err(_) => Err("index".into()),
+    }
+}
+
+type Transcript = Vec<(&'static str, String)>;
+
+fn read_history(server: &mut Server, id: &str) -> Result<Vec<Value>> {
+    let turns = server.pages("thread/turns/list", json!({
+        "threadId":id,"sortDirection":"asc","itemsView":"full","limit":25
+    }))?;
+    if turns.iter().any(|turn| turn["status"] == "inProgress" || turn["items"].as_array().is_none()
+        || turn["itemsView"].as_str().is_some_and(|view| view != "full")) {
+        return Err("pending".into());
+    }
+    Ok(turns)
+}
+
+fn transcript(turns: &[Value]) -> Transcript {
+    turns.iter().flat_map(messages).collect()
+}
+
+#[derive(Debug, PartialEq)]
+enum Change {
+    Equal,
+    Ahead,
+    Extend(usize),
+    Diverged,
+}
+
+fn compare(incoming: &Transcript, existing: &Transcript) -> Change {
+    if incoming == existing { Change::Equal }
+    else if existing.starts_with(incoming) { Change::Ahead }
+    else if incoming.starts_with(existing) { Change::Extend(incoming.len() - existing.len()) }
+    else { Change::Diverged }
+}
+
+fn latest_copies(copies: &HashMap<String,String>) -> HashMap<&str, (u128, i64, &str)> {
+    let mut latest = HashMap::new();
+    for (key, id) in copies {
+        let Some((origin, revision)) = key.split_once(':') else { continue };
+        let (stamp, sequence) = revision.split_once(':').unwrap_or((revision, "0"));
+        let (Ok(sequence), Ok(stamp)) = (sequence.parse::<u128>(), stamp.parse::<i64>()) else { continue };
+        let entry = latest.entry(origin).or_insert((sequence, stamp, id.as_str()));
+        *entry = (*entry).max((sequence, stamp, id.as_str()));
+    }
+    latest
+}
+
+fn portable_only(turns: &[Value]) -> bool {
+    turns.iter().all(|turn| turn["items"].as_array().is_some_and(|items| items.iter().all(|item| {
+        item["type"] == "agentMessage" || (item["type"] == "userMessage" &&
+            item["content"].as_array().is_some_and(|parts| parts.iter().all(|part| part["type"] == "text")))
+    })))
+}
+
+fn transfer(source: Catalog, src: &mut Server, dst: &mut Server, dir: &Path,
+        projects: Vec<String>, threads: Vec<String>, automatic: bool) -> Result<Report> {
     let target = catalog(dst)?;
     let mut report = Report::default();
     let mut mapped = HashMap::new();
@@ -180,11 +255,10 @@ fn copy(src: &mut Server, dst: &mut Server, dir: &Path,
         return Err("changed".into());
     }
     let log = dir.join("multigpt-copies.json");
-    let mut copies: HashMap<String,String> = match fs::read(&log) {
-        Ok(bytes) => serde_json::from_slice(&bytes).map_err(|_| "index")?,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => HashMap::new(),
-        Err(_) => return Err("index".into()),
-    };
+    let mut copies = index(dir)?;
+    let snapshot = copies.clone();
+    let latest = latest_copies(&snapshot);
+    let active: HashSet<_> = target.threads.iter().map(|item| item.id.as_str()).collect();
     for p in &source.projects {
         if !projects.contains(&p.id) && !source.threads.iter().any(|t|
             selected.contains(&t.id) && t.project.as_ref() == Some(&p.id)) { continue; }
@@ -204,17 +278,44 @@ fn copy(src: &mut Server, dst: &mut Server, dir: &Path,
     }
     for thread in source.threads.iter().filter(|t| selected.contains(&t.id)) {
         let revision = format!("{}:{}", thread.id, thread.updated);
-        if thread.id.is_empty() || target.threads.iter().any(|t|
-            t.id == thread.id || Some(&t.id) == copies.get(&revision)) {
+        let link = latest.get(thread.id.as_str());
+        let previous = link.map(|entry| entry.2).filter(|id| active.contains(id));
+        if thread.id.is_empty() || active.contains(thread.id.as_str())
+            || (automatic && previous.is_none() && link.is_some_and(|entry| entry.1 == thread.updated)) {
             report.skipped += 1;
             continue;
         }
-        let result = src.pages("thread/turns/list", json!({
-            "threadId":thread.id,"sortDirection":"asc","itemsView":"full","limit":25
-        })).and_then(|turns| fork(dst, dir, thread, &turns));
-        let Ok(id) = result else { report.failed += 1; continue };
-        report.copied += 1;
-        copies.insert(revision, id.clone());
+        let histories = read_history(src, &thread.id).and_then(|turns| {
+            let prior = previous.map(|id| read_history(dst, id)).transpose()?;
+            Ok((turns, prior))
+        });
+        let (turns, prior) = match histories {
+            Ok(pair) => pair,
+            Err(error) if error == "pending" => { report.pending += 1; continue; }
+            Err(_) => { report.failed += 1; continue; }
+        };
+        let incoming = transcript(&turns);
+        if incoming.is_empty() { report.skipped += 1; continue; }
+        let mut archive = None;
+        if let (Some(old), Some(old_id)) = (&prior, previous) {
+            let existing = transcript(old);
+            match compare(&incoming, &existing) {
+                Change::Equal => { report.skipped += 1; continue; }
+                Change::Ahead => { report.ahead += 1; continue; }
+                Change::Diverged => report.conflicts += 1,
+                Change::Extend(count) if !existing.is_empty() && portable_only(old) => {
+                    archive = Some((old_id, existing, count));
+                }
+                Change::Extend(_) => report.conflicts += 1,
+            }
+        }
+        let Ok(id) = fork(dst, dir, thread, &turns) else { report.failed += 1; continue };
+        if read_history(dst, &id).map(|saved| transcript(&saved)).as_ref() != Ok(&incoming) {
+            report.failed += 1;
+            continue;
+        }
+        let sequence = now_millis().max(link.map_or(0, |entry| entry.0.saturating_add(1)));
+        copies.insert(format!("{revision}:{sequence}"), id.clone());
         let tmp = log.with_extension("tmp");
         fs::write(&tmp, serde_json::to_vec(&copies).map_err(|_| "index")?)
             .and_then(|_| fs::rename(tmp,&log)).map_err(|_| "index")?;
@@ -224,6 +325,19 @@ fn copy(src: &mut Server, dst: &mut Server, dir: &Path,
         }
         if let Some(project) = thread.project.as_ref().and_then(|pid| mapped.get(pid)) {
             incomplete |= dst.call("thread/metadata/update", json!({"threadId":id,"projectId":project})).is_err();
+        }
+        if let Some((old_id, existing, count)) = archive {
+            let unchanged = read_history(dst, old_id).is_ok_and(|current|
+                portable_only(&current) && transcript(&current) == existing);
+            if !incomplete && unchanged && dst.call("thread/archive", json!({"threadId":old_id})).is_ok() {
+                report.updated += 1;
+                report.added += count;
+            } else {
+                report.copied += 1;
+                incomplete = true;
+            }
+        } else {
+            report.copied += 1;
         }
         if incomplete { report.incomplete += 1; }
     }
@@ -237,15 +351,266 @@ pub async fn sync_copy(state: tauri::State<'_, AppState>, source: String, destin
     let to = home(&state, &destination)?;
     if from == to { return Err("same".into()); }
     tauri::async_runtime::spawn_blocking(move || {
-        static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
         let _guard = LOCK.try_lock().map_err(|_| "busy")?;
         copy(&mut Server::start(&from)?, &mut Server::start(&to)?, &to, projects, threads)
     }).await.map_err(|_| "server")?
 }
 
+static LOCK: Mutex<()> = Mutex::new(());
+
+#[derive(Deserialize, Serialize, PartialEq, Debug)]
+pub struct Account {
+    user: String,
+    account: String,
+}
+
+fn account(dir: &Path) -> Result<Account> {
+    let identity = multigpt_core::identity::read_identity(dir).ok_or("account")?;
+    Ok(Account {
+        user: identity.user_id.filter(|value| !value.is_empty()).ok_or("account")?,
+        account: identity.account_id.filter(|value| !value.is_empty()).ok_or("account")?,
+    })
+}
+
+#[derive(Deserialize, Serialize)]
+struct Run {
+    time: u64,
+    result: Result<Report>,
+}
+
+#[derive(Deserialize, Serialize)]
+struct Rule {
+    #[serde(default)]
+    peers: Vec<Project>,
+    id: String,
+    source: String,
+    destination: String,
+    accounts: [Account; 2],
+    projects: Vec<Project>,
+    minutes: u64,
+    history: Vec<Run>,
+}
+
+fn rules() -> Result<Vec<Rule>> {
+    match fs::read(data_dir().join("sync-rules.json")) {
+        Ok(bytes) => serde_json::from_slice(&bytes).map_err(|_| "rules".into()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(_) => Err("rules".into()),
+    }
+}
+
+fn save_rules(items: &[Rule]) -> Result<()> {
+    let file = data_dir().join("sync-rules.json");
+    let tmp = file.with_extension("tmp");
+    fs::write(&tmp, serde_json::to_vec_pretty(items).map_err(|_| "rules")?)
+        .and_then(|_| fs::rename(tmp, file)).map_err(|_| "rules".into())
+}
+
+#[tauri::command]
+pub fn sync_rules() -> Result<Value> {
+    Ok(Value::Array(rules()?.iter().map(|rule| json!({
+        "id":rule.id, "source":rule.source, "destination":rule.destination,
+        "projects":rule.projects.iter().map(|project| &project.name).collect::<Vec<_>>(),
+        "minutes":rule.minutes, "history":rule.history, "shared":!rule.peers.is_empty()
+    })).collect()))
+}
+
+#[tauri::command]
+pub fn sync_remove(id: String) -> Result<()> {
+    let _guard = LOCK.try_lock().map_err(|_| "busy")?;
+    let mut items = rules()?;
+    items.retain(|rule| rule.id != id);
+    save_rules(&items)
+}
+
+impl Rule {
+    fn paths(&self, state: &AppState) -> Result<(PathBuf, PathBuf)> {
+        let from = home(state, &self.source)?;
+        let to = home(state, &self.destination)?;
+        if from == to { return Err("same".into()); }
+        if [account(&from)?, account(&to)?] != self.accounts { return Err("account".into()); }
+        Ok((from, to))
+    }
+
+    fn due(&self, now: u64) -> bool {
+        matches!(self.minutes, 5 | 15 | 60) && self.history.first().map_or(true, |run|
+            now.saturating_sub(run.time) >= self.minutes * 60000)
+    }
+
+    fn run(&self, state: &AppState, choice: Option<&shared::Choice>) -> Result<Report> {
+        if !self.peers.is_empty() {
+            return shared::execute(self, state, choice, None);
+        }
+        if choice.is_some() { return Err("changed".into()); }
+        let (from, to) = self.paths(state)?;
+        let mut src = Server::start(&from)?;
+        let source = catalog(&mut src)?;
+        let threads = automatic_threads(&source, &self.projects, index(&from)?)?;
+        let mut dst = Server::start(&to)?;
+        if self.paths(state)? != (from, to.clone()) { return Err("changed".into()); }
+        let projects = self.projects.iter().map(|project| project.id.clone()).collect();
+        transfer(source, &mut src, &mut dst, &to, projects, threads, true)
+    }
+}
+
+fn automatic_threads(source: &Catalog, projects: &[Project], copies: HashMap<String,String>) -> Result<Vec<String>> {
+    if projects.is_empty() || projects.iter().any(|saved| !source.projects.iter().any(|current|
+        current.id == saved.id && current.name == saved.name && roots(current) == roots(saved))) {
+        return Err("changed".into());
+    }
+    let imported: HashSet<_> = copies.into_values().collect();
+    Ok(source.threads.iter().filter(|thread| !imported.contains(&thread.id)
+        && projects.iter().any(|project| thread.project.as_ref() == Some(&project.id)))
+        .map(|thread| thread.id.clone()).collect())
+}
+
+#[tauri::command]
+pub fn sync_enable(state: tauri::State<'_, AppState>, source: String, destination: String,
+    accounts: [Account; 2], projects: Vec<Project>, minutes: u64, peers: Option<Vec<Project>>) -> Result<()> {
+    let _guard = LOCK.try_lock().map_err(|_| "busy")?;
+    let mut items = rules()?;
+    let rule = Rule { id: Uuid::new_v4().to_string(), source, destination, accounts,
+        projects, minutes, history: Vec::new(), peers: peers.unwrap_or_default() };
+    if !rule.due(0) || rule.projects.is_empty() { return Err("invalid".into()); }
+    rule.paths(&state)?;
+    if !rule.peers.is_empty() { shared::validate(&rule.projects, &rule.peers)?; }
+    if items.iter().any(|other| {
+        let same = other.source == rule.source && other.destination == rule.destination;
+        let reverse = other.source == rule.destination && other.destination == rule.source;
+        other.projects.iter().any(|old| rule.projects.iter().any(|new|
+            (same && old.id == new.id) || (reverse && roots(old) == roots(new))))
+    }) {
+        return Err("duplicate".into());
+    }
+    items.push(rule);
+    save_rules(&items)
+}
+
+#[tauri::command]
+pub async fn sync_conflicts(app: tauri::AppHandle, id: String) -> Result<Vec<shared::Conflict>> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let _guard = LOCK.try_lock().map_err(|_| "busy")?;
+        let rule = rules()?.into_iter().find(|rule| rule.id == id).ok_or("changed")?;
+        let mut conflicts = Vec::new();
+        shared::execute(&rule, &app.state::<AppState>(), None, Some(&mut conflicts))?;
+        Ok(conflicts)
+    }).await.map_err(|_| "server")?
+}
+
+#[tauri::command]
+pub async fn sync_now(app: tauri::AppHandle, id: String, choice: Option<shared::Choice>) -> Result<()> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let _guard = LOCK.try_lock().map_err(|_| "busy")?;
+        let mut items = rules()?;
+        let rule = items.iter_mut().find(|rule| rule.id == id).ok_or("changed")?;
+        let result = rule.run(&app.state::<AppState>(), choice.as_ref());
+        if choice.is_some() && result.is_err() { return result.map(|_| ()); }
+        rule.record(result);
+        save_rules(&items)
+    }).await.map_err(|_| "server")?
+}
+
+impl Rule {
+    fn record(&mut self, result: Result<Report>) {
+        self.history.insert(0, Run { time: now_millis() as u64, result });
+        self.history.truncate(20);
+    }
+}
+
+fn tick(state: &AppState) -> Result<()> {
+    let _guard = LOCK.try_lock().map_err(|_| "busy")?;
+    let mut items = rules()?;
+    let now = now_millis() as u64;
+    if let Some(rule) = items.iter_mut().filter(|rule| rule.due(now))
+        .min_by_key(|rule| rule.history.first().map_or(0, |run| run.time)) {
+        rule.record(rule.run(state, None));
+        save_rules(&items)?;
+    }
+    Ok(())
+}
+
+pub fn schedule(app: tauri::AppHandle) {
+    std::thread::spawn(move || loop {
+        std::thread::sleep(std::time::Duration::from_secs(15));
+        if let Err(error) = tick(&app.state::<AppState>()) {
+            if error != "busy" { eprintln!("Sync: {error}"); }
+        }
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn existing_rules_keep_their_original_direction() {
+        let rule: Rule = serde_json::from_value(json!({
+            "id":"example","source":"left","destination":"right",
+            "accounts":[{"user":"one","account":"first"},{"user":"two","account":"second"}],
+            "projects":[{"id":"project","name":"demo","roots":["C:/demo"]}],
+            "minutes":5,"history":[]
+        })).unwrap();
+        assert!(rule.peers.is_empty());
+    }
+
+    #[test]
+    fn old_reports_and_revision_links_remain_readable() {
+        let report: Report = serde_json::from_value(json!({"copied":2,"skipped":1})).unwrap();
+        assert_eq!((report.copied,report.added,report.conflicts),(2,0,0));
+        let links = HashMap::from([
+            ("origin:99".into(),"old".into()),
+            ("origin:99:1000".into(),"first".into()),
+            ("origin:99:1001".into(),"next".into()),
+            ("other:30".into(),"legacy".into()),
+        ]);
+        let latest = latest_copies(&links);
+        assert_eq!(latest["origin"].2,"next");
+        assert_eq!(latest["other"].2,"legacy");
+    }
+
+    #[test]
+    fn prefix_matching_respects_roles_repetitions_and_branches() {
+        let first = vec![("user", "same".into())];
+        let repeated = vec![("user", "same".into()), ("user", "same".into())];
+        let answer = vec![("user", "same".into()), ("assistant", "same".into())];
+        assert_eq!(compare(&first, &first), Change::Equal);
+        assert_eq!(compare(&repeated, &first), Change::Extend(1));
+        assert_eq!(compare(&first, &answer), Change::Ahead);
+        assert_eq!(compare(&answer, &repeated), Change::Diverged);
+        assert!(!portable_only(&[json!({"items":[{"type":"commandExecution"}]})]));
+    }
+
+    #[test]
+    fn automatic_scope_excludes_imports_and_detects_reassigned_projects() {
+        let project = Project { id: "demo".into(), name: "Demo".into(), roots: vec!["C:\\demo".into()] };
+        let make = |id: &str, group: &str| Thread {
+            id: id.into(), title: id.into(), cwd: String::new(), updated: 10, project: Some(group.into())
+        };
+        let mut source = Catalog {
+            projects: vec![project.clone()],
+            threads: vec![make("local","demo"), make("import","demo"), make("other","private")]
+        };
+        let saved = [project];
+        let copies = HashMap::from([("original:1".into(),"import".into())]);
+        assert_eq!(automatic_threads(&source,&saved,copies).unwrap(), vec!["local"]);
+        source.projects[0].roots.clear();
+        assert!(automatic_threads(&source,&saved,HashMap::new()).is_err());
+    }
+
+    #[test]
+    fn first_run_is_queued_then_waits_for_interval() {
+        let mut rule = Rule {
+            id: "rule".into(), source: "first".into(), destination: "second".into(),
+            accounts: ["one","two"].map(|user| Account { user: user.into(), account: "demo".into() }),
+            projects: vec![], peers: vec![], minutes: 5, history: vec![],
+        };
+        assert!(rule.due(0));
+        rule.history.push(Run { time: 100, result: Err("account".into()) });
+        assert!(!rule.due(300099));
+        assert!(rule.due(300100));
+        rule.minutes = 0;
+        assert!(!rule.due(u64::MAX));
+    }
 
     #[test]
     fn infer_only_unambiguous_workspace_paths() {
@@ -284,7 +649,7 @@ mod tests {
         let sample = Thread { id: String::new(), title:"Demo".into(), cwd:a.display().to_string(), updated:0, project:None };
         let turn = json!({"items":[{"type":"userMessage","content":[{"type":"text","text":"hola"}]},
             {"type":"agentMessage","text":"respuesta"}]});
-        let id = fork(&mut src,&a,&sample,&[turn]).unwrap();
+        let id = fork(&mut src,&a,&sample,std::slice::from_ref(&turn)).unwrap();
         src.call("thread/metadata/update",json!({"threadId":id,"projectId":project["project"]["id"]})).unwrap();
         src.call("thread/name/set",json!({"threadId":id,"name":"Sample"})).unwrap();
         let mut dst = Server::start(&b).unwrap();
@@ -299,6 +664,40 @@ mod tests {
         let turns = dst.pages("thread/turns/list",json!({"threadId":result.threads[0].id,"itemsView":"full"})).unwrap();
         assert_eq!(messages(&turns[0]),vec![("user","hola".into()),("assistant","respuesta".into())]);
         assert_eq!(copy(&mut src,&mut dst,&b,vec![],vec![id]).unwrap().skipped,1);
+        let source = catalog(&mut src).unwrap();
+        let selected = automatic_threads(&source, &source.projects, index(&a).unwrap()).unwrap();
+        let projects = source.projects.iter().map(|project| project.id.clone()).collect();
+        let report = transfer(source, &mut src, &mut dst, &b, projects, selected, true).unwrap();
+        assert_eq!((report.copied, report.skipped), (0, 1));
+        assert!(automatic_threads(&result, &result.projects, index(&b).unwrap()).unwrap().is_empty());
+        let next = json!({"items":[{"type":"userMessage","content":[{"type":"text","text":"nuevo"}]},
+            {"type":"agentMessage","text":"otra respuesta"}]});
+        let extended = fork(&mut src, &a, &sample, &[turn.clone(), next.clone()]).unwrap();
+        let old = &result.threads[0].id;
+        let log = b.join("multigpt-copies.json");
+        let legacy = HashMap::from([(format!("{extended}:1"), old.clone())]);
+        fs::write(&log, serde_json::to_vec(&legacy).unwrap()).unwrap();
+        let report = copy(&mut src, &mut dst, &b, vec![], vec![extended.clone()]).unwrap();
+        assert_eq!((report.updated,report.added,report.failed,report.incomplete,report.conflicts),(1,2,0,0,0));
+        drop(dst);
+        let mut dst = Server::start(&b).unwrap();
+        let latest = catalog(&mut dst).unwrap();
+        assert_eq!(latest.threads.len(),1);
+        let latest_id = &latest.threads[0].id;
+        assert_eq!(transcript(&read_history(&mut dst, latest_id).unwrap()),transcript(&[turn.clone(),next]));
+        assert_eq!(copy(&mut src,&mut dst,&b,vec![],vec![extended]).unwrap().skipped,1);
+        let shorter = fork(&mut src,&a,&sample,&[turn]).unwrap();
+        let branch = fork(&mut src,&a,&sample,&[json!({"items":[
+            {"type":"userMessage","content":[{"type":"text","text":"hola"}]},
+            {"type":"agentMessage","text":"rama"}]})]).unwrap();
+        let mut links = index(&b).unwrap();
+        for origin in [&shorter, &branch] { links.insert(format!("{origin}:1"),latest_id.clone()); }
+        fs::write(log,serde_json::to_vec(&links).unwrap()).unwrap();
+        let source = catalog(&mut src).unwrap();
+        let report = transfer(source,&mut src,&mut dst,&b,vec![],vec![shorter,branch.clone()],true).unwrap();
+        assert_eq!((report.ahead, report.conflicts, report.copied),(1,1,1));
+        assert_eq!(copy(&mut src,&mut dst,&b,vec![],vec![branch]).unwrap().skipped,1);
+        assert_eq!(catalog(&mut dst).unwrap().threads.len(),2);
         drop(src);
         drop(dst);
         // CLI helper processes can briefly retain file handles on Windows.

@@ -189,6 +189,7 @@ fn main() {
             .build())
         .setup(|app| {
             desktop::setup(app)?;
+            sync::schedule(app.handle().clone());
             if !std::env::args().any(|arg| arg == "--tray") {
                 desktop::open(app.handle(), std::env::args().collect());
             }
@@ -200,9 +201,15 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             desktop::desktop_status,
+            desktop::set_shortcut,
             limits::read_limits,
             sync::sync_catalog,
             sync::sync_copy,
+            sync::sync_rules,
+            sync::sync_enable,
+            sync::sync_remove,
+            sync::sync_now,
+            sync::sync_conflicts,
             get_state,
             refresh_detection,
             save_profile,

@@ -319,6 +319,8 @@ impl Workspace {
 
         let now = paths::now_rfc3339();
         let profile = Profile {
+            group: input.group.trim().chars().take(32).collect(),
+            activations: 0,
             id: id.clone(),
             name,
             color: sane_color(&input.color),
@@ -410,6 +412,7 @@ impl Workspace {
         let profile = &mut self.data.profiles[index];
         profile.name = name;
         profile.color = sane_color(&input.color);
+        profile.group = input.group.trim().chars().take(32).collect();
         profile.auth_mode = input.auth_mode;
         profile.provider = provider;
         profile.updated_at = now;
@@ -454,6 +457,7 @@ impl Workspace {
         let p = &mut self.data.profiles[index];
         p.last_pid = Some(pid);
         p.last_launched_at = Some(now.clone());
+        p.activations = p.activations.saturating_add(1);
         p.updated_at = now;
         self.save_profiles()?;
         Ok(pid)
@@ -463,6 +467,7 @@ impl Workspace {
         let profile = self.data.profiles.iter_mut().find(|p| p.id == id)
             .ok_or_else(|| Error::msg("Profile not found"))?;
         profile.last_launched_at = Some(paths::now_rfc3339());
+        profile.activations = profile.activations.saturating_add(1);
         self.save_profiles()
     }
 
@@ -731,6 +736,8 @@ fn legacy_to_profile(v: &Value) -> Option<Profile> {
         .unwrap_or_else(|| created_at.clone());
 
     Some(Profile {
+        group: String::new(),
+        activations: 0,
         id,
         name,
         color,
@@ -762,6 +769,38 @@ mod tests {
         }
         std::fs::remove_file(&path).unwrap();
         assert!(read_json_or_default::<ProfilesFile>(&path).unwrap().profiles.is_empty());
+    }
+
+    #[test]
+    fn old_profiles_count_switches_and_persist_groups() {
+        let dir = std::env::temp_dir().join(format!("multigpt-count-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let mut profile: Profile = serde_json::from_value(serde_json::json!({
+            "id":"demo", "name":"Demo", "auth_mode":"chat_gpt_account",
+            "provider": ProviderConfig::default_openai_api(),
+            "codex_home":"demo", "user_data_dir":"demo",
+            "created_at":"", "updated_at":""
+        })).unwrap();
+        assert_eq!(profile.activations, 0);
+        assert!(profile.group.is_empty());
+        profile.group = "Personal".into();
+        let mut workspace = Workspace {
+            data_dir: dir.clone(),
+            profiles_path: dir.join("profiles.json"),
+            settings_path: dir.join("settings.json"),
+            secrets_path: dir.join("secrets.dat"),
+            data: ProfilesFile { profiles: vec![profile], ..Default::default() },
+            settings: Settings::default(),
+            secrets: SecretFile::default(),
+        };
+        workspace.record_switch("demo").unwrap();
+        assert!(workspace.record_switch("missing").is_err());
+        workspace.record_switch("demo").unwrap();
+        let stored: ProfilesFile = read_json_or_default(&workspace.profiles_path).unwrap();
+        assert_eq!(stored.profiles[0].activations, 2);
+        assert_eq!(stored.profiles[0].group, "Personal");
+        std::fs::remove_file(workspace.profiles_path).unwrap();
+        std::fs::remove_dir(dir).unwrap();
     }
 
     #[test]
@@ -857,6 +896,8 @@ mod tests {
         assert_eq!(p.provider.kind, ProviderKind::CustomResponses);
         assert_eq!(p.provider.base_url, "https://api.example/v1");
         assert_eq!(p.provider.name, "Su8");
+        assert_eq!(p.activations, 0);
+        assert!(p.group.is_empty());
         assert_eq!(p.provider.reasoning_effort, "high");
     }
 

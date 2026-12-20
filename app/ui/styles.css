@@ -282,6 +282,25 @@ summary:hover, details[open] summary { background: #404040; }
 .card-actions { flex-wrap: wrap; }
 .modal { min-height: 0; }
 #profile-list { overflow-wrap: anywhere; }
+#profile-tools { margin: 0 3px 12px; }
+.profile-filters { display: grid; grid-template-columns: 1fr 1fr auto; align-items: center; gap: 5px; }
+.profile-filters select, .profile-filters .btn {
+  min-width: 0; width: 100%; padding: 6px; font-size: 12px; border-radius: 10px;
+  color: var(--text); background: var(--panel); border: 1px solid var(--border-soft);
+}
+.profile-filters select { text-overflow: ellipsis; }
+#overview-btn[aria-expanded="true"] { border-color: var(--good); }
+#overview { margin-top: 8px; padding: 12px; background: var(--panel); border-radius: 14px; }
+#overview .totals { display: grid; grid-template-columns: repeat(4,1fr); text-align: center; gap: 4px; }
+#overview strong { display: block; font-size: 20px; }
+#overview small { color: var(--muted); font-size: 11px; }
+#overview .activity { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; margin-top: 6px; }
+#overview .activity span { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+#overview .activity b { flex: none; }
+#avatars { flex-wrap: wrap; }
+#f-avatar { margin-top: 6px; }
+#color-swatches { flex: 1; }
+#profile-form #f-color { width: 34px; height: 30px; padding: 2px; cursor: pointer; }
 @media (max-width: 410px) {
   .shortcut { display:none; }
   .main { padding-inline: 11px; }
@@ -350,3 +369,14 @@ summary:hover, details[open] summary { background: #404040; }
 #sync-list small { display: block; color: var(--muted); }
 #sync-list .check:hover { background: #8881; }
 #sync-picker { margin-bottom: 12px; }
+#sync-tools { margin-bottom: 12px; }
+#sync-tools .btn { white-space: normal; height: auto; padding: 7px; font-size: 12px; }
+#rules-list, #global-panel { margin-top: 8px; padding: 10px; border-radius: 12px; background: var(--panel); }
+#rules-list article + article { border-top: 1px solid var(--border-soft); padding-top: 10px; }
+#rules-list small, #global-results small { display: block; color: var(--muted); }
+#rules-list small { white-space: pre-line; margin: 8px 0; }
+#rules-list .branch { white-space: pre-wrap; padding: 8px; background: var(--bg); border-radius: 10px; max-height: 150px; overflow: auto; }
+#rules-list:has(.branch) { max-height: none; }
+#rules-list .branch button { margin: 6px 0; }
+#global-results button { display: block; width: 100%; text-align: left; }
+#sync-tools :is(#global-results, #rules-list) { max-height: 185px; overflow: auto; }

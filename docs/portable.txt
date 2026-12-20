@@ -1,0 +1,21 @@
+MultiGPT · Windows x64 · Edición portable
+
+1. Extrae el ZIP en una carpeta estable de tu usuario. No requiere instalador.
+2. Si MultiGPT está abierto, termina las sincronizaciones y usa «Quit MultiGPT»
+   desde la bandeja de Windows. La X solo oculta el selector. Puedes dejar
+   abiertas las ventanas de tus cuentas.
+3. Abre multigpt.exe. El atajo predeterminado es Ctrl + Alt + G.
+
+Se necesita Microsoft Edge WebView2 Runtime. Para abrir perfiles necesitas la
+app de escritorio compatible de ChatGPT o Codex. La consulta de límites y la
+sincronización necesitan también el CLI de Codex. No se incluyen en este ZIP.
+
+El ejecutable se puede mover. Los datos permanecen en tu usuario de Windows:
+%APPDATA%\multigpt, %APPDATA%\Codex Profiles y %USERPROFILE%\.codex-profiles.
+Los perfiles importados conservan sus rutas. Las preferencias de la interfaz
+también usan el almacenamiento local de WebView2. El ZIP no contiene tus
+conversaciones, claves ni sesiones. En otro equipo tendrás que iniciar sesión.
+
+Para actualizar, sustituye multigpt.exe en la misma carpeta con MultiGPT
+cerrado. Si cambias de ruta, revisa los accesos directos y vuelve a activar
+el inicio con Windows si lo usabas. No borres las carpetas de tus perfiles.

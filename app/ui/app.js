@@ -201,6 +201,8 @@
 
   // Update only this profile so a background response preserves focus and open menus.
   function paintUsage(view) {
+    if ($("#limit-filter").value) return renderProfiles();
+    renderOverview(orderedProfiles());
     const card = $$(".profile-card").find(el => el.dataset.id === view.profile.id);
     if (!card || !$(".limits", card)) return;
     const entry = currentUsage(view);
@@ -228,6 +230,16 @@
         try {
           const windows = await call("read_limits", {id});
           if (!Array.isArray(windows) || !liveWindows({windows}).length) throw new Error("unavailable");
+          for (const item of liveWindows({windows})) {
+            const prior = entry.windows?.find(old => old.windowDurationMins === item.windowDurationMins);
+            const renewed = prior?.resetsAt && prior.resetsAt * 1000 <= Date.now() && item.resetsAt > prior.resetsAt;
+            const low = item.usedPercent >= 90 && (!prior || prior.usedPercent < 90 || renewed);
+            if (low || renewed) {
+              const message = low ? (es ? "Queda un 10 % o menos" : "10% or less remaining")
+                : (es ? "Límite renovado" : "Limit reset");
+              toast(`${prefs.privacy ? "Codex" : view.profile.name} · ${message}`);
+            }
+          }
           entry.windows = windows;
           entry.time = Date.now();
         } catch (error) {
@@ -254,9 +266,55 @@
         || score(a.id) - score(b.id));
   }
 
+  function availability(view) {
+    const entry = currentUsage(view);
+    if (!entry || entry.error || !entry.time || Date.now() - entry.time >= usageInterval) return "unknown";
+    const windows = liveWindows(entry);
+    if (!windows.length || windows.length !== entry.windows.length) return "unknown";
+    const used = Math.max(...windows.map(item => item.usedPercent));
+    if (!Number.isFinite(used)) return "unknown";
+    return used >= 100 ? "empty" : used >= 90 ? "low" : "ready";
+  }
+
+  function groupNames() {
+    return [...new Set(S.data.profiles.map(view => view.profile.group).filter(Boolean))]
+      .sort((first, second) => first.localeCompare(second));
+  }
+
+  function inGroup(view) {
+    const selected = $("#group-filter").value;
+    return !selected || selected === "group:" + (view.profile.group || "");
+  }
+
+  function renderOverview(profiles) {
+    const panel = $("#overview");
+    if (panel.hidden) return;
+    const group = profiles.filter(inGroup);
+    const counts = {ready:0, low:0, empty:0, unknown:0};
+    for (const view of group) counts[availability(view)]++;
+    const totals = [["ready", "Available"], ["low", "10% or less"], ["empty", "Exhausted"], ["unknown", "No current data"]];
+    const ranked = group.map(view => view.profile).sort((first, second) =>
+      (second.activations || 0) - (first.activations || 0));
+    const total = ranked.reduce((sum, profile) => sum + (profile.activations || 0), 0);
+    panel.innerHTML = `<div class="totals">${totals.map(([key, label]) =>
+      `<div><strong>${counts[key]}</strong><small>${t(label)}</small></div>`).join("")}</div>
+      <p class="activity"><span>${es ? "Actividad por cuenta" : "Account activity"}</span><b>${total}</b></p>
+      ${ranked.slice(0, 3).filter(profile => profile.activations).map(profile =>
+        `<div class="activity"><span>${esc(prefs.privacy && profile.name.includes("@") ? "••••" : profile.name)}</span><b>${profile.activations}</b></div>`).join("")}
+      <small>${es ? "Grupo completo · Se usa el límite de Codex con menos saldo." : "Entire group · Based on the lowest remaining Codex limit."}</small>`;
+  }
+
   function renderProfiles() {
     const list = $("#profile-list");
     const profiles = orderedProfiles();
+    $("#profile-tools").hidden = !profiles.length;
+    const filter = $("#group-filter");
+    const previous = filter.value;
+    const groups = groupNames();
+    filter.replaceChildren(new Option(t("All groups"), ""), new Option(t("Ungrouped"), "group:"),
+      ...groups.map(name => new Option(name, "group:" + name)));
+    if (previous === "group:" || groups.some(name => previous === "group:" + name)) filter.value = previous;
+    renderOverview(profiles);
     $(".search").hidden = !profiles.length;
     $("#profile-heading").hidden = !!profiles.length;
     $("#profile-heading").textContent = t("Welcome to MultiGPT");
@@ -271,9 +329,13 @@
       return;
     }
     const query = $("#search").value.trim().toLowerCase();
-    const matches = profiles.filter(({ profile, identity }) =>
-      [profile.name, prefs.privacy ? null : identity?.email, profile.provider.name, profile.provider.model]
-        .some(value => value?.toLowerCase().includes(query)));
+    const limit = $("#limit-filter").value;
+    const matches = profiles.filter(view => {
+      const {profile, identity} = view;
+      return inGroup(view) && (!limit || availability(view) === limit) &&
+        [profile.name, profile.group, prefs.privacy ? null : identity?.email, profile.provider.name, profile.provider.model]
+          .some(value => value?.toLowerCase().includes(query));
+    });
     const expanded = new Set($$("details[open]", list).map(el => el.dataset.id));
     if (!matches.some(v => v.profile.id === S.selected)) S.selected = matches[0]?.profile.id;
     list.innerHTML = matches.map(v => profileCard(v, profiles.indexOf(v))).join("")
@@ -317,7 +379,7 @@
           <span class="avatar ${view.running ? "running" : ""}" aria-hidden="true">${esc(prefs.avatars[p.id] || initials)}</span>
           <div class="card-title">
             <div class="name-line"><h3 title="${esc(p.name)}">${favorite ? '<span class="star">★</span>' : ""}${esc(p.name)}</h3>${plan}</div>
-            <div class="sub">${sub}</div>
+            <div class="sub">${p.group ? esc(p.group) + " · " : ""}${sub}</div>
             ${warning ? `<div class="warn status">${warning}</div>` : ""}
           </div>
           ${index < 9 ? `<span class="shortcut">Ctrl ${index+1}</span>` : ""}
@@ -403,6 +465,7 @@
   // ---------------------------------------------------------------- profile modal
 
   function renderSwatches() {
+    $("#f-color").value = S.formColor;
     const palette = [...new Set([...COLORS, S.formColor])];
     $("#color-swatches").innerHTML = palette
       .map((color) => `<button type="button" class="swatch${color === S.formColor ? " selected" : ""}" style="background:${esc(color)}" data-color="${esc(color)}" title="${esc(color)}" aria-label="Color ${esc(color)}"></button>`)
@@ -443,7 +506,10 @@
     $("#profile-modal-title").textContent = p ? t("Edit profile") : t("New profile");
     $("#profile-save-btn").textContent = p ? t("Save changes") : t("Create profile");
     $("#f-name").value = p ? p.name : "";
+    $("#f-group").value = p?.group ?? $("#group-filter").value.slice(6);
+    $("#group-options").replaceChildren(...groupNames().map(name => new Option(name, name)));
     S.avatar = p ? prefs.avatars[p.id] || "" : "";
+    $("#f-avatar").value = avatarOptions.includes(S.avatar) ? "" : S.avatar;
     renderAvatars();
     S.formColor = p?.color || COLORS[0];
     S.authMode = p ? p.auth_mode : "chat_gpt_account";
@@ -470,6 +536,10 @@
     if (id === "sync-modal") {
       if (sync.phase === "copy") return;
       sync.request++;
+      sync.search = null;
+      sync.conflicts = [];
+      $("#rules-list").replaceChildren();
+      $("#global-results").replaceChildren();
       sync.catalog = null;
       $("#sync-list").replaceChildren();
       $("#sync-message").textContent = "";
@@ -499,6 +569,7 @@
     const payload = {
       name,
       color: S.formColor,
+      group: $("#f-group").value.trim(),
       auth_mode: S.authMode,
       provider_kind: kind,
       provider_name: api ? $("#f-provider-name").value.trim() : "",
@@ -533,6 +604,8 @@
         usage.delete(id);
       }
       $("#search").value = "";
+      $("#group-filter").value = "";
+      $("#limit-filter").value = "";
       closeModal("profile-modal");
       applyState(next);
       toast(wasEditing ? t("Profile saved.") : es ? "Perfil creado." : `Profile "${name}" created.`);
@@ -665,6 +738,8 @@
 
   function syncPhase(phase, message) {
     sync.phase = phase;
+    $("#sync-tools").hidden = phase !== "select";
+    if (phase !== "select") sync.search = null;
     const choosing = phase === "select";
     $("#sync-picker").hidden = !choosing || !sync.catalog;
     $("#sync-from").disabled = !choosing;
@@ -675,6 +750,8 @@
     $("#sync-submit").hidden = phase === "done";
     $("#sync-submit").disabled = phase === "copy" || (choosing && !$("#sync-list input:checked"));
     $("#sync-submit").textContent = t(choosing ? "Review" : phase === "copy" ? "Copying…" : "Copy");
+    if (phase === "review" && Number($("#sync-mode").value) > 0)
+      $("#sync-submit").textContent = es ? "Activar" : "Enable";
     $("#sync-modal .modal-body").scrollTop = 0;
   }
 
@@ -727,10 +804,193 @@
     }
   }
 
+  function syncError(error) {
+    const messages = {
+      account: es ? "Comprueba las sesiones y las cuentas de ambos perfiles." : "Check both profiles and signed-in accounts.",
+      busy: es ? "Copia en curso. Inténtalo en unos momentos." : "Copy in progress. Try again shortly.",
+      duplicate: es ? "Ya hay una regla entre estos perfiles para este proyecto. Revisa Reglas e historial." : "This project already has a rule between these profiles. Check Rules and history.",
+      unread: es ? "Hay conversaciones en curso o sin leer. Vuelve a comparar en unos momentos." : "Some conversations are busy or unreadable. Compare again shortly.",
+      scope: es ? "Se necesita un proyecto con las mismas carpetas en cada perfil. Copia el proyecto una vez si aún no existe." : "Both profiles need a project with matching folders. Copy the project once if missing.",
+      changed: es ? "El proyecto o los mensajes cambiaron. Vuelve a revisar." : "Project or messages changed. Review again."
+    };
+    return messages[error] || errText(error);
+  }
+
+  const profileName = id => findView(id)?.profile.name || "—";
+
+  function syncSummary(report) {
+    const {copied, skipped, updated = 0, added = 0, ahead = 0, conflicts = 0,
+      pending = 0, failed, incomplete} = report;
+    return [
+      es ? `Copias nuevas · ${copied}` : `New copies · ${copied}`,
+      es ? `Actualizadas · ${updated} (+${added} mensajes)` : `Updated · ${updated} (+${added} messages)`,
+      es ? `Sin cambios u omitidas · ${skipped}` : `Unchanged or skipped · ${skipped}`,
+      ahead && (es ? `Destino más avanzado · ${ahead}` : `Destination ahead · ${ahead}`),
+      conflicts && (es ? `Conflictos · ${conflicts}. Se conserva la versión del destino. Revisa ambas ramas.`
+        : `Conflicts · ${conflicts}. Destination preserved. Review both branches.`),
+      pending && (es ? `En curso · ${pending}. Vuelve a sincronizar al terminar.`
+        : `In progress · ${pending}. Sync again once finished.`),
+      failed && (es ? `Fallos de copia o verificación · ${failed}` : `Copy or verification failures · ${failed}`),
+      incomplete && (es ? `Pendientes de título, proyecto o archivo · ${incomplete}`
+        : `Title, project or archiving incomplete · ${incomplete}`)
+    ].filter(Boolean).join("\n");
+  }
+
+  async function showRules() {
+    const list = $("#rules-list");
+    try {
+      const rules = await call("sync_rules");
+      list.innerHTML = rules.map(rule => {
+        const runs = rule.history.map(({time, result}) => {
+          const report = result.Ok;
+          const info = report ? syncSummary(report) : syncError(result.Err);
+          return `<small>${esc(fmtDate(time))} · ${esc(info)}</small>`;
+        });
+        return `<article data-rule="${esc(rule.id)}"><b>${esc(profileName(rule.source))} ${rule.shared ? "⇄" : "→"} ${esc(profileName(rule.destination))}</b>
+          <p>${esc(rule.projects.join(", "))} · ${rule.minutes} min</p>
+          <button class="btn ghost" data-now>${es ? "Sincronizar ahora" : "Sync now"}</button>
+          ${rule.shared ? `<button class="btn ghost" data-compare data-left="${esc(rule.source)}" data-right="${esc(rule.destination)}">${es ? "Comparar conflictos" : "Compare conflicts"}</button>` : ""}
+          <button class="btn ghost" data-remove="${esc(rule.id)}">${es ? "Detener y quitar regla" : "Stop and remove rule"}</button>
+          ${runs.join("") || (es ? "Pendiente" : "Pending")}</article>`;
+      }).join("") || (es ? "Sin reglas activas" : "No active rules");
+    } catch (error) { list.textContent = syncError(error); }
+  }
+
+  async function globalSearch() {
+    const panel = $("#global-panel");
+    panel.hidden = !panel.hidden;
+    const token = sync.search = Symbol();
+    if (panel.hidden) return;
+    const input = $("#global-query");
+    const results = $("#global-results");
+    const rows = [];
+    let failed = 0;
+    input.value = "";
+    input.focus();
+    const render = loading => {
+      const query = input.value.trim().toLowerCase();
+      const matches = rows.filter(row => row.label.toLowerCase().includes(query)).slice(0, 60);
+      results.innerHTML = matches.map(row => `<button class="btn ghost" data-source="${esc(row.source)}" data-id="${esc(row.id)}">
+        ${esc(row.label)}<small>${esc(profileName(row.source))}</small></button>`).join("");
+      if (loading) results.append(t("Loading Codex history…"));
+      else if (!matches.length) results.append(t("No local projects or conversations found."));
+      if (failed) results.append(es ? ` · Perfiles sin leer: ${failed}` : ` · Unread profiles: ${failed}`);
+    };
+    let loading = true;
+    input.oninput = () => render(loading);
+    render(true);
+    for (const {profile} of orderedProfiles()) {
+      try {
+        const data = await call("sync_catalog", {source: profile.id});
+        const names = new Map(data.projects.map(project => [project.id, project.name]));
+        for (const thread of data.threads) rows.push({source: profile.id, id: thread.id,
+          label: [names.get(thread.project), thread.title || t("Untitled")].filter(Boolean).join(" · ")});
+      } catch { failed++; }
+      if (token !== sync.search || panel.hidden) return;
+      render(true);
+    }
+    loading = false;
+    render(false);
+  }
+
+  function matchPeer(project, candidates) {
+    const paths = item => JSON.stringify(item.roots.map(path =>
+      path.replaceAll("/", "\\").replace(/\\+$/, "").toLowerCase()).sort());
+    const matches = candidates.filter(candidate => paths(candidate) === paths(project));
+    if (!project.roots.length || matches.length !== 1) throw "scope";
+    return matches[0];
+  }
+
+  function showConflicts(id, left, right, conflicts) {
+    const list = $("#rules-list");
+    const renderBranch = (items, start, profile, index, side) => {
+      const name = esc(profileName(profile));
+      const messages = items.slice(start).map(([role, text]) =>
+        `<p><b>${role === "user" ? (es ? "Tú" : "You") : "Codex"}</b> · ${esc(text)}</p>`).join("");
+      return `<b>${name}</b><div class="branch">${messages}</div>
+        <button class="btn ghost" data-index="${index}" data-prefer="${side}">${es ? "Seguir con" : "Follow"} ${name}</button>`;
+    };
+    list.innerHTML = `<button class="btn ghost" id="back-rules">${t("Back")}</button>` +
+      (conflicts.length ? `<p>${es ? "Se muestran las diferencias. La rama elegida se copiará al otro perfil. La otra quedará allí sin sincronizar."
+        : "Showing differences. The chosen branch is copied to the other profile. The other branch stays local."}</p>`
+        : (es ? "Sin conflictos detectados." : "No conflicts detected.")) +
+      conflicts.map(({title, first, second}, index) => {
+        const start = first.findIndex(([role, text], position) =>
+          role !== second[position]?.[0] || text !== second[position]?.[1]);
+        return `<article data-rule="${esc(id)}"><h3>${esc(title || t("Untitled"))}</h3>
+          ${renderBranch(first, start, left, index, "left")}
+          ${renderBranch(second, start, right, index, "right")}</article>`;
+      }).join("");
+    list.scrollTop = 0;
+    $("#back-rules").onclick = () => { sync.conflicts = []; showRules(); };
+  }
+
+  function bindRules() {
+    $("#sync-mode").onchange = () => {
+      $("#shared-option").hidden = Number($("#sync-mode").value) <= 0;
+      $("#shared-sync").checked = false;
+    };
+    $("#rules-btn").onclick = () => {
+      const list = $("#rules-list");
+      list.hidden = !list.hidden;
+      if (!list.hidden) showRules();
+    };
+    $("#rules-list").onclick = async event => {
+      const button = event.target.closest("button");
+      const id = button?.closest("[data-rule]")?.dataset.rule;
+      if (!id || sync.running) return;
+      const request = sync.request;
+      sync.running = button.disabled = true;
+      const label = button.textContent;
+      button.textContent = es ? "Procesando…" : "Working…";
+      try {
+        if (button.hasAttribute("data-compare")) {
+          const conflicts = await call("sync_conflicts", {id});
+          if (request !== sync.request) return;
+          sync.conflicts = conflicts;
+          showConflicts(id, button.dataset.left, button.dataset.right, conflicts);
+          return;
+        }
+        if (button.dataset.remove) await call("sync_remove", {id});
+        else {
+          const choice = button.dataset.prefer ? {
+            conflict: sync.conflicts[Number(button.dataset.index)],
+            prefer_left: button.dataset.prefer === "left"
+          } : null;
+          await call("sync_now", {id, choice});
+        }
+        if (request === sync.request) await showRules();
+      } catch (error) { toast(syncError(error), "error"); }
+      finally {
+        sync.running = button.disabled = false;
+        button.textContent = label;
+      }
+    };
+    $("#global-btn").onclick = globalSearch;
+    $("#global-results").onclick = async event => {
+      const button = event.target.closest("[data-source]");
+      if (!button) return;
+      $("#global-panel").hidden = true;
+      $("#sync-mode").value = "0";
+      $("#sync-mode").onchange();
+      $("#sync-from").value = button.dataset.source;
+      await loadCatalog();
+      const row = $$("#sync-list [data-thread]").find(item => item.dataset.thread === button.dataset.id);
+      if (!row || sync.phase !== "select") return;
+      row.closest("details").open = true;
+      row.click();
+      row.focus();
+    };
+  }
+
   function bindSync() {
+    bindRules();
     $("#sync-btn").onclick = () => {
       if (!S.data || S.busy) return;
       syncOptions($("#sync-from"), orderedProfiles(), S.selected);
+      $("#sync-mode").value = "0";
+      $("#sync-mode").onchange();
+      $("#rules-list").hidden = $("#global-panel").hidden = true;
       $("#app").inert = true;
       $("#sync-modal").hidden = false;
       loadCatalog();
@@ -770,24 +1030,74 @@
       const destination = $("#sync-to").value;
       const projects = $$("#sync-list [data-group]:checked").map(el => el.dataset.group).filter(Boolean);
       const threads = $$("#sync-list [data-thread]:checked").map(el => el.dataset.thread);
+      const minutes = Number($("#sync-mode").value);
+      const shared = minutes > 0 && $("#shared-sync").checked;
+      const chosen = sync.catalog.projects.filter(project => projects.includes(project.id));
       if (sync.phase === "select") {
+        let notice = "";
+        sync.peers = [];
+        if (minutes > 0) {
+          if (!chosen.length || $$("#sync-list [data-thread]:checked").some(box =>
+            !projects.includes($("[data-group]", box.closest("details")).dataset.group))) {
+            return syncPhase("select", es ? "Selecciona solo proyectos completos." : "Select full projects only.");
+          }
+          sync.accounts = [source, destination].map(id => {
+            const identity = findView(id)?.identity;
+            return {user: identity?.user_id, account: identity?.account_id};
+          });
+          if (sync.accounts.some(item => !item.user || !item.account)) return syncPhase("select", syncError("account"));
+          notice = es ? `Cada ${minutes} min, incluso en la bandeja. Incluye los chats actuales y futuros de estos proyectos. Puedes detenerlo en Reglas e historial.`
+            : `Every ${minutes} min, including in the tray. Includes current and future chats in these projects. Stop under Rules and history.`;
+          if (shared) {
+            const request = sync.request;
+            syncPhase("copy", t("Loading Codex history…"));
+            try {
+              const other = await call("sync_catalog", {source: destination});
+              if (request !== sync.request) return;
+              sync.peers = chosen.map(project => matchPeer(project, other.projects));
+              const incoming = other.threads.filter(item => sync.peers.some(peer => peer.id === item.project));
+              notice += "\n\n" + (es ? "Ambos sentidos. También se compartirán desde " : "Both ways. Also share from ")
+                + profileName(destination) + " → " + profileName(source) + "\n"
+                + sync.peers.map(peer => peer.name + " · " + peer.roots.join(", ")).join("\n")
+                + "\n" + incoming.map(item => "• " + (item.title || t("Untitled"))).join("\n");
+            } catch (error) { return syncPhase("select", syncError(error)); }
+          }
+        }
         const count = es ? `Proyectos completos · ${projects.length}\nConversaciones · ${threads.length}`
           : `Full projects · ${projects.length}\nConversations · ${threads.length}`;
         const titles = sync.catalog.threads.filter(item => threads.includes(item.id))
           .map(item => "• " + (item.title || t("Untitled")));
         const names = sync.catalog.projects.filter(p => projects.includes(p.id)).map(p => p.name);
-        syncPhase("review", [count, [...names, ...titles].join("\n"),
+        syncPhase("review", [notice, count, [...names, ...titles].join("\n"),
           t("Only visible user and assistant text is copied. Messages may contain sensitive data. Project folders are shared. Files, attachments and login credentials are excluded."),
-          t("Changed conversations become new copies. Existing chats stay intact.")].join("\n\n"));
+          shared ? (es ? "Se compartirá el historial más largo si coincide el inicio. Si las ramas difieren, tú eliges cuál seguir. Las copias anteriores más cortas pueden archivarse."
+            : "The longer history wins when the start matches. Choose which branch to follow if they diverge. Shorter copies may be archived.")
+            : t("Updates create a verified thread and archive the shorter copy. If histories diverge, both stay active. Changes never flow back to the source.")].filter(Boolean).join("\n\n"));
         return;
       }
       if (sync.phase !== "review") return;
+      if (minutes > 0) {
+        syncPhase("copy", es ? "Guardando…" : "Saving…");
+        try {
+          await call("sync_enable", {source, destination, minutes, accounts: sync.accounts, projects: chosen, peers: sync.peers});
+          syncPhase("done", es ? "Regla activa. La primera copia está en cola." : "Rule enabled. First copy queued.");
+        } catch (error) { syncPhase("select", syncError(error)); }
+        return;
+      }
       syncPhase("copy", t("Copying…"));
       try {
         const r = await call("sync_copy", {source, destination, projects, threads});
-        syncPhase("done", es
-          ? `Proyectos creados · ${r.created}\nConversaciones copiadas · ${r.copied}\nYa existentes · ${r.skipped}\nSin copiar · ${r.failed}\nCon título o proyecto pendiente · ${r.incomplete}\n\nSi no aparecen, vuelve a abrir el perfil de destino.`
-          : `Projects created · ${r.created}\nChats copied · ${r.copied}\nAlready present · ${r.skipped}\nFailed · ${r.failed}\nTitle or project pending · ${r.incomplete}\n\nReopen the destination profile if needed.`);
+        if (minutes === -1 && !r.failed && !r.incomplete && !r.conflicts && !r.pending) {
+          syncPhase("done", "");
+          closeModal("sync-modal");
+          await onProfileAction(null, {action:"launch", id:destination});
+          return;
+        }
+        syncPhase("done", [
+          es ? `Proyectos creados · ${r.created}` : `Projects created · ${r.created}`,
+          syncSummary(r), "",
+          es ? "Si no aparecen, vuelve a abrir el perfil de destino." : "Reopen the destination profile if needed."
+        ].join("\n"));
       } catch (err) {
         syncPhase("done", (es ? "No se completó la copia. Revisa el destino. " : "Copy incomplete. Check the destination. ") + errText(err));
       }
@@ -796,10 +1106,27 @@
 
   function bindEvents() {
     bindSync();
+    $("#group-filter").onchange = $("#limit-filter").onchange = renderProfiles;
+    $("#overview-btn").onclick = () => {
+      const panel = $("#overview");
+      panel.hidden = !panel.hidden;
+      $("#overview-btn").setAttribute("aria-expanded", String(!panel.hidden));
+      renderOverview(orderedProfiles());
+    };
+    $("#f-color").oninput = event => {
+      S.formColor = event.target.value;
+      renderSwatches();
+    };
+    $("#f-avatar").oninput = event => {
+      const segments = new Intl.Segmenter().segment(event.target.value.trim());
+      S.avatar = Array.from(segments, item => item.segment).slice(0, 2).join("");
+      renderAvatars();
+    };
     $("#avatars").addEventListener("click", event => {
       const btn = event.target.closest("[data-avatar]");
       if (!btn) return;
       S.avatar = avatarOptions[btn.dataset.avatar];
+      $("#f-avatar").value = "";
       renderAvatars();
     });
     $("#search").addEventListener("input", () => {
@@ -897,7 +1224,7 @@
         else win?.hide();
         return;
       }
-      if (modal || S.busy || !S.data || S.view !== "profiles") return;
+      if (modal || S.busy || !S.data || S.view !== "profiles" || event.target.closest("select")) return;
       if (event.ctrlKey && /^[1-9]$/.test(event.key)) {
         event.preventDefault();
         const view = orderedProfiles()[Number(event.key)-1];
@@ -977,6 +1304,17 @@
       };
     }
     $("#minimize").onclick = () => win?.minimize();
+    const hotkey = $("#hotkey");
+    hotkey.replaceChildren(...Array.from("ABCDEFGHIJKLMNOPQRSTUVWXYZ", key =>
+      new Option("Ctrl + Alt + " + key, "Ctrl+Alt+" + key)));
+    hotkey.onchange = async () => {
+      hotkey.disabled = true;
+      try { await call("set_shortcut", {keys: hotkey.value}); }
+      catch (error) {
+        toast(error === "taken" ? (es ? "Atajo ocupado. Se mantiene el anterior." : "Shortcut in use. Previous shortcut kept.")
+          : (es ? "No se pudo guardar el atajo." : "Could not save shortcut."), "error");
+      } finally { await shortcutStatus(); }
+    };
     $("#hide").onclick = () => win?.hide();
     const startup = $("#startup");
     call("plugin:autostart|is_enabled").then(enabled => {
@@ -1008,6 +1346,7 @@
     polling = true;
     const previous = S.data;
     try {
+      if (win && S.data && !(await win.isVisible().catch(() => true))) return;
       const next = await call("get_state");
       if (S.busy || previous !== S.data) return;
       if (JSON.stringify(next) !== S.lastJson) applyState(next);
@@ -1026,10 +1365,16 @@
       $("#search").focus({preventScroll:true});
       $("#search").select();
     }
-    const [registered, message] = await call("desktop_status");
+    await shortcutStatus();
+  }
+
+  async function shortcutStatus() {
+    const [registered, message, keys = "Ctrl+Alt+G"] = await call("desktop_status");
+    $("#hotkey").value = keys;
+    $("#hotkey").disabled = false;
     $("#shortcut-status").textContent = registered
-      ? t("Ctrl + Alt + G opens MultiGPT from any app.")
-      : t("Ctrl + Alt + G is unavailable. Open MultiGPT from the system tray.");
+      ? (es ? "Abre MultiGPT desde cualquier aplicación." : "Open MultiGPT from any app.")
+      : (es ? "Atajo no disponible. Elige otra letra o usa la bandeja." : "Shortcut unavailable. Choose another letter or use the tray.");
     if (message) toast(message, "error");
   }
 

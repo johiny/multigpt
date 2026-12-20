@@ -83,6 +83,10 @@ impl ProviderConfig {
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct Profile {
+    #[serde(default)]
+    pub group: String,
+    #[serde(default)]
+    pub activations: u64,
     pub id: String,
     pub name: String,
     #[serde(default = "default_color")]
@@ -137,6 +141,8 @@ pub struct Settings {
 /// Input from the UI when creating or updating a profile.
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct ProfileInput {
+    #[serde(default)]
+    pub group: String,
     #[serde(default)]
     pub id: Option<String>,
     pub name: String,

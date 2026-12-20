@@ -28,6 +28,20 @@
           <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
           <input type="search" id="search" aria-label="Search profiles" placeholder="Search profiles" autocomplete="off">
         </label>
+        <div id="profile-tools" hidden>
+          <div class="profile-filters">
+            <select id="group-filter" aria-label="Group"></select>
+            <select id="limit-filter" aria-label="Availability">
+              <option value="">Availability</option>
+              <option value="ready">Available</option>
+              <option value="low">10% or less</option>
+              <option value="empty">Exhausted</option>
+              <option value="unknown">No current data</option>
+            </select>
+            <button class="btn ghost" id="overview-btn" aria-expanded="false" aria-controls="overview">Summary</button>
+          </div>
+          <section id="overview" hidden></section>
+        </div>
         <button class="btn ghost" id="import-btn" hidden></button>
         <div id="env-banner" class="banner" hidden></div>
         <div id="profile-list" aria-live="polite" class="profile-list"></div>
@@ -54,6 +68,7 @@
         </section>
         <section class="panel">
           <div class="panel-head"><h2>Quick switching</h2></div>
+          <label class="field"><span>Global shortcut</span><select id="hotkey" disabled></select></label>
           <p id="shortcut-status"></p>
           <p class="hint">Closing this window keeps MultiGPT in the system tray. Right-click the tray icon and choose Quit MultiGPT to exit.</p>
         </section>
@@ -116,14 +131,19 @@
             <span>Name</span>
             <input id="f-name" type="text" maxlength="80" required placeholder="e.g. Work account">
           </label>
+          <label class="field"><span>Group</span>
+            <input type="text" id="f-group" maxlength="32" list="group-options" placeholder="Personal, Work…">
+            <datalist id="group-options"></datalist>
+          </label>
 
           <div class="field">
             <span>Avatar</span>
             <div id="avatars"></div>
+            <input type="text" id="f-avatar" maxlength="16" placeholder="Custom emoji or initials" aria-label="Custom emoji or initials">
           </div>
           <div class="field">
             <span>Color</span>
-            <div id="color-swatches" class="swatches"></div>
+            <div class="swatches"><div id="color-swatches" class="swatches"></div><input type="color" id="f-color" aria-label="Custom color"></div>
           </div>
 
           <div class="field">
@@ -233,6 +253,21 @@
         <div class="grid-2">
           <label class="field"><span>From</span><select id="sync-from"></select></label>
           <label class="field"><span>To</span><select id="sync-to"></select></label>
+        </div>
+        <div id="sync-tools">
+          <label class="field"><span>Sync mode</span><select id="sync-mode">
+            <option value="0">Copy once</option>
+            <option value="-1">Copy and open destination profile</option>
+            <option value="5">5 min</option><option value="15">15 min</option><option value="60">60 min</option>
+          </select></label>
+          <label class="check" id="shared-option" hidden><input type="checkbox" id="shared-sync"><span>Sync both ways</span></label>
+          <button class="btn ghost" id="rules-btn">Rules and history</button>
+          <button class="btn ghost" id="global-btn">Search all profiles</button>
+          <div id="rules-list" hidden></div>
+          <div id="global-panel" hidden>
+            <label class="field"><input type="search" id="global-query" placeholder="Search projects or conversations"></label>
+            <div id="global-results"></div>
+          </div>
         </div>
         <div id="sync-picker">
           <label class="field"><input type="search" id="sync-filter" placeholder="Search projects or conversations" aria-label="Search projects or conversations"></label>
