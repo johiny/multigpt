@@ -5,11 +5,12 @@
 <h1 align="center">MultiGPT</h1>
 
 <p align="center">
-  Switch between ChatGPT and Codex desktop profiles without signing out.<br>
+  Switch between ChatGPT/Codex desktop profiles without signing out.<br>
   <strong>v1.0.0 · Windows x64 · Portable · Rust + Tauri 2 · MIT</strong>
 </p>
 
 <p align="center">
+  <a href="https://github.com/johiny/multigpt/releases/download/v1.0.0/MultiGPT-1.0.0-windows-x64-portable.zip">Download for Windows x64</a> ·
   <a href="#quick-start">Quick start</a> ·
   <a href="#copy-a-project-or-conversation">Conversation sync</a> ·
   <a href="#build-from-source">Build from source</a> ·
