@@ -13,8 +13,7 @@ impl Workspace {
     pub fn activate_profile(&mut self, id: &str, detection: Option<&Detection>) -> Result<()> {
         let profile = self.profile(id).ok_or_else(|| Error::msg("Profile not found"))?;
         let pids = process::running_pids(&profile.user_data_dir);
-        if !pids.is_empty() {
-            focus_profile(&pids)?;
+        if !pids.is_empty() && focus_profile(&pids, false)? {
             return self.record_switch(id);
         }
         let detected;
@@ -25,8 +24,24 @@ impl Workspace {
                 &detected
             }
         };
-        self.launch_profile(id, detection)?;
-        Ok(())
+        if pids.is_empty() {
+            self.launch_profile(id, detection)?;
+            return Ok(());
+        }
+        // Let Electron handle second-instance activation with the same profile.
+        // The forwarding process exits, so never save its PID as the main one.
+        self.start_desktop(profile, detection)?;
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let current = process::running_pids(&profile.user_data_dir);
+            if focus_profile(&current, true)? {
+                return self.record_switch(id);
+            }
+            if Instant::now() >= deadline {
+                return Err(Error::msg("The desktop app did not reopen the profile window. Check its tray icon."));
+            }
+            std::thread::sleep(Duration::from_millis(125));
+        }
     }
 
     pub fn close_profile(self, id: &str, force: bool) -> Result<CloseOutcome> {
@@ -184,25 +199,48 @@ fn close_windows(pids: &[u32]) -> bool {
 fn close_windows(_: &[u32]) -> bool { false }
 
 #[cfg(windows)]
-fn focus_profile(pids: &[u32]) -> Result<()> {
+fn focus_profile(pids: &[u32], from_tray: bool) -> Result<bool> {
     use windows_sys::Win32::UI::WindowsAndMessaging::*;
     unsafe {
         let Some(&hwnd) = profile_windows(pids).first() else {
-            return Err(Error::msg("Profile is running without a visible window. Try again after startup."));
+            return Ok(false);
         };
-        if IsIconic(hwnd) != 0 {
-            ShowWindowAsync(hwnd, SW_RESTORE);
+        let mut pid = 0;
+        GetWindowThreadProcessId(hwnd, &mut pid);
+        if !pids.contains(&pid) {
+            return Ok(false);
+        }
+        if from_tray {
+            // Electron may apply its saved window bounds after showing the frame.
+            for _ in 0..5 {
+                std::thread::sleep(Duration::from_millis(120));
+                GetWindowThreadProcessId(hwnd, &mut pid);
+                if !pids.contains(&pid) || IsWindowVisible(hwnd) == 0 {
+                    return Ok(false);
+                }
+                if IsZoomed(hwnd) != 0 {
+                    break;
+                }
+                PostMessageW(hwnd, WM_SYSCOMMAND, SC_MAXIMIZE as usize, 0);
+            }
+        } else if IsIconic(hwnd) != 0 {
+            ShowWindowAsync(hwnd, SW_MAXIMIZE);
         }
         if SetForegroundWindow(hwnd) == 0 && GetForegroundWindow() != hwnd {
             FlashWindow(hwnd, 1);
+            // A background caller cannot always take focus. The tray window
+            // was still successfully reopened and can be selected by the user.
+            if from_tray && IsWindowVisible(hwnd) != 0 && IsZoomed(hwnd) != 0 {
+                return Ok(true);
+            }
             return Err(Error::msg("Windows blocked focus. Select the flashing window in the taskbar."));
         }
     }
-    Ok(())
+    Ok(true)
 }
 
 #[cfg(not(windows))]
-fn focus_profile(_: &[u32]) -> Result<()> {
+fn focus_profile(_: &[u32], _: bool) -> Result<bool> {
     Err(Error::msg("Window switching requires Windows."))
 }
 
@@ -318,6 +356,65 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "opens the installed desktop app with an empty temporary profile"]
+    fn switch_reopens_real_tray_window() {
+        let root = std::env::temp_dir().join(format!("multigpt-tray-{}", std::process::id()));
+        std::fs::create_dir(&root).unwrap();
+        let data = root.join("data");
+        let dir = data.to_str().unwrap();
+        struct Cleanup<'a>(&'a str, &'a std::path::Path);
+        impl Drop for Cleanup<'_> {
+            fn drop(&mut self) {
+                let pids = process::running_pids(self.0);
+                if !pids.is_empty() {
+                    force_until_stopped(self.0, &pids, force_remaining);
+                }
+                // Only the empty test profile created above belongs to this test.
+                if self.1.parent() == Some(std::env::temp_dir().as_path())
+                    && self.1.file_name() == Some(std::ffi::OsStr::new(
+                        &format!("multigpt-tray-{}", std::process::id())))
+                {
+                    let _ = std::fs::remove_dir_all(self.1);
+                }
+            }
+        }
+        let _cleanup = Cleanup(dir, &root);
+        let mut ws = Workspace::load_from(root.join("manager")).unwrap();
+        ws.data.profiles.push(serde_json::from_value(serde_json::json!({
+            "id":"tray", "name":"Tray", "auth_mode":"chat_gpt_account",
+            "provider":crate::ProviderConfig::default_chatgpt(),
+            "codex_home":root.join("home"), "user_data_dir":data,
+            "created_at":"", "updated_at":""
+        })).unwrap());
+        let detection = detect::detect_codex_app(None);
+        let pid = ws.launch_profile("tray", &detection).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(15);
+        while profile_windows(&[pid]).is_empty() {
+            assert!(Instant::now() < deadline, "desktop did not start");
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        std::thread::sleep(Duration::from_secs(7));
+        assert!(close_windows(&[pid]));
+        std::thread::sleep(Duration::from_secs(2));
+        assert!(process::running_pids(dir).contains(&pid));
+        // Some builds ignore WM_CLOSE on the sign-in page. Reproduce the same
+        // hidden-window state without depending on that page's close handler.
+        for hwnd in profile_windows(&[pid]) {
+            eprintln!("Hiding the test window because it ignored WM_CLOSE");
+            unsafe { ShowWindowAsync(hwnd, SW_HIDE); }
+        }
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(profile_windows(&[pid]).is_empty(), "app did not hide to tray");
+        let result = ws.activate_profile("tray", Some(&detection));
+        std::thread::sleep(Duration::from_millis(750));
+        let windows = profile_windows(&[pid]);
+        assert_eq!(windows.len(), 1, "{result:?}");
+        assert_ne!(unsafe { IsZoomed(windows[0]) }, 0, "{result:?}");
+        assert_eq!(ws.profile("tray").unwrap().last_pid, Some(pid));
+        result.unwrap();
+    }
+
+    #[test]
     fn ignores_unrelated_windows_and_restores_matching_window() {
         let class: Vec<u16> = "STATIC\0".encode_utf16().collect();
         let title: Vec<u16> = "MultiGPT switch test\0".encode_utf16().collect();
@@ -329,19 +426,19 @@ mod tests {
             );
             assert!(!hwnd.is_null());
             ShowWindow(hwnd, SW_SHOWMINNOACTIVE);
-            let ignored = focus_profile(&[]);
+            let ignored = focus_profile(&[], false).unwrap();
             let still_minimized = IsIconic(hwnd) != 0;
-            let result = focus_profile(&[std::process::id()]);
+            let result = focus_profile(&[std::process::id()], false);
             let mut msg = std::mem::zeroed();
             while PeekMessageW(&mut msg, hwnd, 0, 0, PM_REMOVE) != 0 {
                 DispatchMessageW(&msg);
             }
-            let restored = IsIconic(hwnd) == 0;
+            let restored = IsIconic(hwnd) == 0 && IsZoomed(hwnd) != 0;
             assert!(!close_windows(&[]));
             assert!(close_windows(&[std::process::id()]));
             assert_ne!(PeekMessageW(&mut msg, hwnd, WM_CLOSE, WM_CLOSE, PM_REMOVE), 0);
             DestroyWindow(hwnd);
-            assert!(ignored.is_err() && still_minimized);
+            assert!(!ignored && still_minimized);
             assert!(restored, "{result:?}");
         }
     }

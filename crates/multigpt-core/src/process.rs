@@ -85,6 +85,9 @@ pub fn launch(profile: &Profile, exe: &str, api_key: Option<&str>) -> Result<u32
 
     let mut cmd = Command::new(exe);
     cmd.arg(format!("--user-data-dir={}", profile.user_data_dir))
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
         .env("CODEX_HOME", &profile.codex_home)
         .env_remove("OPENAI_BASE_URL");
 

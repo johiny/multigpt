@@ -96,9 +96,13 @@ fn delete_profile(app: tauri::AppHandle, state: State<'_, AppState>, input: Dele
 }
 
 #[tauri::command]
-fn launch_profile(state: State<'_, AppState>, id: String) -> Result<UiState, String> {
-    activate(&state, &id)?;
-    build_state(&state)
+async fn launch_profile(app: tauri::AppHandle, id: String) -> Result<UiState, String> {
+    use tauri::Manager;
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        activate(&state, &id)?;
+        build_state(&state)
+    }).await.map_err(|error| error.to_string())?
 }
 
 #[tauri::command]

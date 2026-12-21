@@ -2025,7 +2025,7 @@ dependencies = [
 
 [[package]]
 name = "multigpt"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "multigpt-core",
  "serde",
@@ -2042,7 +2042,7 @@ dependencies = [
 
 [[package]]
 name = "multigpt-cli"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "multigpt-core",
  "serde_json",
@@ -2050,7 +2050,7 @@ dependencies = [
 
 [[package]]
 name = "multigpt-core"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "base64 0.22.1",
  "chrono",

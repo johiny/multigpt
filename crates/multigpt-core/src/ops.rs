@@ -444,11 +444,7 @@ impl Workspace {
         Ok(updated)
     }
 
-    pub fn launch_profile(&mut self, id: &str, detection: &Detection) -> Result<u32> {
-        let Some(index) = self.data.profiles.iter().position(|p| p.id == id) else {
-            return Err(Error::msg("Profile not found"));
-        };
-        let profile = self.data.profiles[index].clone();
+    pub(crate) fn start_desktop(&self, profile: &Profile, detection: &Detection) -> Result<u32> {
         let exe = match profile.app_path.as_deref().filter(|p| Path::new(p).is_file()) {
             Some(path) => path.to_string(),
             None => detection.app_path.clone().ok_or_else(|| {
@@ -456,11 +452,18 @@ impl Workspace {
             })?,
         };
         let key = if profile.auth_mode == AuthMode::ApiKey {
-            self.secrets.get(id)
+            self.secrets.get(&profile.id)
         } else {
             None
         };
-        let pid = process::launch(&profile, &exe, key.as_deref())?;
+        process::launch(profile, &exe, key.as_deref())
+    }
+
+    pub fn launch_profile(&mut self, id: &str, detection: &Detection) -> Result<u32> {
+        let Some(index) = self.data.profiles.iter().position(|p| p.id == id) else {
+            return Err(Error::msg("Profile not found"));
+        };
+        let pid = self.start_desktop(&self.data.profiles[index], detection)?;
         let now = paths::now_rfc3339();
         let p = &mut self.data.profiles[index];
         p.last_pid = Some(pid);
