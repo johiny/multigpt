@@ -10,13 +10,13 @@
   <div id="app">
     <header class="toolbar" data-tauri-drag-region>
       <button class="brand" data-open-view="profiles" title="Profiles">
-        <img src="icon.png" alt="" width="32" height="32">MultiGPT
+        <img src="icon.png" alt="" width="28" height="28">MultiGPT
       </button>
       <div class="drag" data-tauri-drag-region></div>
       <button class="icon-btn" id="sync-btn" title="Sync conversations" aria-label="Sync conversations" disabled>
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8h17l-5-5M21 16H4l5 5"/></svg>
       </button>
-      <button class="icon-btn" id="settings-btn" data-open-view="settings" aria-label="Settings" title="Settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8.6a3.4 3.4 0 1 0 0 6.8 3.4 3.4 0 0 0 0-6.8Zm8.2 4.6v-2.4l-2.2-.6a6 6 0 0 0-.6-1.4l1.1-2-1.7-1.7-2 1.1a6 6 0 0 0-1.4-.6L12.8 3h-2.4l-.6 2.2a6 6 0 0 0-1.4.6l-2-1.1-1.7 1.7 1.1 2a6 6 0 0 0-.6 1.4L3 10.4v2.4l2.2.6a6 6 0 0 0 .6 1.4l-1.1 2 1.7 1.7 2-1.1a6 6 0 0 0 1.4.6l.6 2.2h2.4l.6-2.2a6 6 0 0 0 1.4-.6l2 1.1 1.7-1.7-1.1-2a6 6 0 0 0 .6-1.4l2.2-.6Z"/></svg></button>
+      <button class="icon-btn" id="settings-btn" data-open-view="settings" aria-label="Settings" title="Settings"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.25"/><path d="m9.7 3.9.55-1.4h3.5l.55 1.4 1.9.85 1.45-.55 2.45 2.45-.55 1.45.85 1.9 1.1.4v3.2l-1.1.4-.85 1.9.55 1.45-2.45 2.45-1.45-.55-1.9.85-.55 1.4h-3.5l-.55-1.4-1.9-.85-1.45.55-2.45-2.45.55-1.45-.85-1.9-1.1-.4v-3.2l1.1-.4.85-1.9-.55-1.45L6.35 4.2l1.45.55Z"/></svg></button>
       <button class="btn ghost" id="back-btn" data-open-view="profiles" hidden>← Profiles</button>
       <button class="icon-btn" id="minimize" title="Minimize" aria-label="Minimize"><svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg></button>
       <button class="icon-btn" id="hide" title="Hide" aria-label="Hide"><svg viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
@@ -114,7 +114,7 @@
     <footer id="actions">
       <div class="profile-actions">
       <button class="btn primary" id="new-btn"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M12 5v14"/></svg>New profile</button>
-      <button class="btn" id="import-btn" title="Find existing profiles" disabled>Import</button>
+      <button class="btn" id="import-btn" title="Find existing profiles" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></svg>Import</button>
       </div>
       <div class="keys"><span>↑ ↓</span> Navigate <span>↵</span> Open <span>Esc</span> Hide</div>
     </footer>

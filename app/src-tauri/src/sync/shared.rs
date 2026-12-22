@@ -72,8 +72,10 @@ impl<'a> Side<'a> {
         let tmp = log.with_extension("tmp");
         fs::write(&tmp, serde_json::to_vec(&self.links).map_err(|_| "index")?)
             .and_then(|_| fs::rename(tmp, log)).map_err(|_| "index")?;
-        let mut incomplete = self.server.call("thread/metadata/update",
-            json!({"threadId":id,"projectId":self.projects[group].id})).is_err();
+        let mut incomplete = !assign_project(self.server, &id, &self.projects[group].id);
+        if !incomplete {
+            register_sidebar(&self.dir, &self.projects[group], std::slice::from_ref(&id), report);
+        }
         if !source.title.is_empty() {
             incomplete |= self.server.call("thread/name/set",
                 json!({"threadId":id,"name":source.title})).is_err();

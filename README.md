@@ -183,6 +183,15 @@ stores source revisions and destination IDs in `multigpt-copies.json` under
 the destination home. Both manual and scheduled runs compare the ordered
 user and assistant text with the latest linked copy, including older v0.7 links.
 
+The desktop sidebar uses separate local project IDs. On compatible Windows
+profiles, MultiGPT updates the project list and chat assignments in the
+destination's existing `.codex-global-state.sqlite` in a transaction. It keeps
+existing project order and skips conflicting assignments. If a copied chat
+appears outside its project, repeat the same project copy to repair missing
+sidebar links. Unchanged chats are reused. If the sidebar is still stale,
+quit the destination app from its tray icon and reopen it. Closing the
+window alone can leave the app running.
+
 - Identical text is skipped. A longer destination with the same prefix stays intact.
 - When the source extends the copied text, MultiGPT counts the new messages,
   creates a full replacement thread and verifies the resulting text. It rechecks

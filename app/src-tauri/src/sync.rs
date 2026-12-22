@@ -11,6 +11,7 @@ use uuid::Uuid;
 type Result<T> = std::result::Result<T, String>;
 
 mod shared;
+mod sidebar;
 
 #[derive(Serialize)]
 pub struct Catalog {
@@ -160,6 +161,8 @@ fn fork(dst: &mut Server, dir: &Path, thread: &Thread, turns: &[Value]) -> Resul
 #[derive(Default, Deserialize, Serialize)]
 #[serde(default)]
 pub struct Report {
+    sidebar_updated: usize,
+    sidebar_pending: usize,
     updated: usize,
     added: usize,
     ahead: usize,
@@ -170,6 +173,19 @@ pub struct Report {
     skipped: usize,
     failed: usize,
     incomplete: usize,
+}
+
+fn register_sidebar(dir: &Path, project: &Project, threads: &[String], report: &mut Report) {
+    match sidebar::register(dir, project, threads) {
+        Ok(true) => report.sidebar_updated += 1,
+        Ok(false) => {}
+        Err(_) => report.sidebar_pending += 1,
+    }
+}
+
+fn assign_project(dst: &mut Server, thread: &str, project: &str) -> bool {
+    dst.call("thread/metadata/update", json!({"threadId":thread,"projectId":project}))
+        .is_ok_and(|response| response["thread"]["projectId"] == project)
 }
 
 fn roots(p: &Project) -> Vec<String> {
@@ -265,16 +281,16 @@ fn transfer(source: Catalog, src: &mut Server, dst: &mut Server, dir: &Path,
         let existing = target.projects.iter().find(|q| roots(q) == roots(p)
             && (!p.roots.is_empty() || p.name == q.name));
         let dest = if let Some(q) = existing {
-            q.id.clone()
+            q.clone()
         } else {
             let response = dst.call("project/create", json!({
                 "idempotencyKey":format!("multigpt-{}",p.id), "name":p.name,
                 "roots":p.roots.iter().map(|path|json!({"path":path})).collect::<Vec<_>>()
             }))?;
             report.created += 1;
-            response["project"]["id"].as_str().ok_or("schema")?.to_owned()
+            Project {id:response["project"]["id"].as_str().ok_or("schema")?.to_owned(), ..p.clone()}
         };
-        mapped.insert(p.id.clone(), dest);
+        mapped.insert(p.id.clone(), (dest, Vec::<String>::new()));
     }
     for thread in source.threads.iter().filter(|t| selected.contains(&t.id)) {
         let revision = format!("{}:{}", thread.id, thread.updated);
@@ -300,8 +316,21 @@ fn transfer(source: Catalog, src: &mut Server, dst: &mut Server, dir: &Path,
         if let (Some(old), Some(old_id)) = (&prior, previous) {
             let existing = transcript(old);
             match compare(&incoming, &existing) {
-                Change::Equal => { report.skipped += 1; continue; }
-                Change::Ahead => { report.ahead += 1; continue; }
+                change @ (Change::Equal | Change::Ahead) => {
+                    if change == Change::Equal { report.skipped += 1; } else { report.ahead += 1; }
+                    // Retry missing desktop links without duplicating the thread.
+                    if let Some((project, ids)) = thread.project.as_ref().and_then(|pid| mapped.get_mut(pid)) {
+                        let current = target.threads.iter().find(|t| t.id==old_id)
+                            .and_then(|t| t.project.as_deref());
+                        if current == Some(project.id.as_str())
+                            || (!automatic && current.is_none() && assign_project(dst,old_id,&project.id)) {
+                            ids.push(old_id.to_owned());
+                        } else {
+                            report.incomplete += 1;
+                        }
+                    }
+                    continue;
+                }
                 Change::Diverged => report.conflicts += 1,
                 Change::Extend(count) if !existing.is_empty() && portable_only(old) => {
                     archive = Some((old_id, existing, count));
@@ -323,8 +352,12 @@ fn transfer(source: Catalog, src: &mut Server, dst: &mut Server, dir: &Path,
         if !thread.title.is_empty() {
             incomplete |= dst.call("thread/name/set", json!({"threadId":id,"name":thread.title})).is_err();
         }
-        if let Some(project) = thread.project.as_ref().and_then(|pid| mapped.get(pid)) {
-            incomplete |= dst.call("thread/metadata/update", json!({"threadId":id,"projectId":project})).is_err();
+        if let Some((project, ids)) = thread.project.as_ref().and_then(|pid| mapped.get_mut(pid)) {
+            if assign_project(dst,&id,&project.id) {
+                ids.push(id.clone());
+            } else {
+                incomplete = true;
+            }
         }
         if let Some((old_id, existing, count)) = archive {
             let unchanged = read_history(dst, old_id).is_ok_and(|current|
@@ -340,6 +373,9 @@ fn transfer(source: Catalog, src: &mut Server, dst: &mut Server, dir: &Path,
             report.copied += 1;
         }
         if incomplete { report.incomplete += 1; }
+    }
+    for (project, ids) in mapped.values() {
+        register_sidebar(dir, project, ids, &mut report);
     }
     Ok(report)
 }
@@ -663,12 +699,18 @@ mod tests {
         assert_eq!(result.threads[0].project.as_ref(),Some(&result.projects[0].id));
         let turns = dst.pages("thread/turns/list",json!({"threadId":result.threads[0].id,"itemsView":"full"})).unwrap();
         assert_eq!(messages(&turns[0]),vec![("user","hola".into()),("assistant","respuesta".into())]);
-        assert_eq!(copy(&mut src,&mut dst,&b,vec![],vec![id]).unwrap().skipped,1);
+        let sidebar = sidebar::fixture(&b);
+        let report = copy(&mut src,&mut dst,&b,vec![project["project"]["id"].as_str().unwrap().into()],vec![id]).unwrap();
+        assert_eq!((report.skipped,report.copied,report.created,report.sidebar_updated),(1,0,0,1));
+        let raw:String = sidebar.query_row("SELECT value FROM settings WHERE key='thread-project-assignments'",[],|row|row.get(0)).unwrap();
+        assert!(serde_json::from_str::<Value>(&raw).unwrap()[&result.threads[0].id]["projectId"].is_string());
+        drop(sidebar);
         let source = catalog(&mut src).unwrap();
         let selected = automatic_threads(&source, &source.projects, index(&a).unwrap()).unwrap();
         let projects = source.projects.iter().map(|project| project.id.clone()).collect();
         let report = transfer(source, &mut src, &mut dst, &b, projects, selected, true).unwrap();
         assert_eq!((report.copied, report.skipped), (0, 1));
+        assert_eq!((report.sidebar_pending, report.sidebar_updated), (0,0));
         assert!(automatic_threads(&result, &result.projects, index(&b).unwrap()).unwrap().is_empty());
         let next = json!({"items":[{"type":"userMessage","content":[{"type":"text","text":"nuevo"}]},
             {"type":"agentMessage","text":"otra respuesta"}]});
@@ -701,7 +743,7 @@ mod tests {
         drop(src);
         drop(dst);
         // CLI helper processes can briefly retain file handles on Windows.
-        for _ in 0..20 {
+        for _ in 0..100 {
             if !base.exists() || fs::remove_dir_all(&base).is_ok() { return; }
             std::thread::sleep(std::time::Duration::from_millis(150));
         }

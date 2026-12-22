@@ -342,11 +342,11 @@
     if (p.auth_mode === "chat_gpt_account") {
       sub = ident
         ? `<span>${email}</span>`
-        : `<span style="color:#fbbf24">${t("Not signed in")}</span>`;
+        : `<span class="warn">${t("Not signed in")}</span>`;
     } else {
       const key = view.has_api_key
         ? `<span class="muted">${t("API key saved")}</span>`
-        : `<span style="color:#f87171">${t("API key missing")}</span>`;
+        : `<span class="bad-text">${t("API key missing")}</span>`;
       sub = `${ident ? `<span>${email}</span> · ` : ""}${key}`;
     }
     const plan = ident && ident.plan ? `<span class="plan">${esc(ident.plan)}</span>` : "";
@@ -889,6 +889,8 @@
     const {copied, skipped, updated = 0, added = 0, ahead = 0, conflicts = 0,
       pending = 0, failed, incomplete} = report;
     return [
+      report.sidebar_updated && (es ? "Barra lateral del destino actualizada." : "Destination sidebar updated."),
+      report.sidebar_pending && (es ? "No se pudo actualizar la barra lateral. Abre el destino una vez, ciérralo por completo y repite la copia. Revisa también si el chat ya está asignado a otro proyecto." : "Could not update the sidebar. Open the destination once, quit it completely and retry the copy. Check for a conflicting project assignment."),
       es ? `Copias nuevas · ${copied}` : `New copies · ${copied}`,
       es ? `Actualizadas · ${updated} (+${added} mensajes)` : `Updated · ${updated} (+${added} messages)`,
       es ? `Sin cambios u omitidas · ${skipped}` : `Unchanged or skipped · ${skipped}`,
@@ -1154,7 +1156,7 @@
       syncPhase("copy", t("Copying…"));
       try {
         const r = await call("sync_copy", {source, destination, projects, threads});
-        if (minutes === -1 && !r.failed && !r.incomplete && !r.conflicts && !r.pending) {
+        if (minutes === -1 && !r.failed && !r.incomplete && !r.conflicts && !r.pending && !r.sidebar_pending) {
           syncPhase("done", "");
           closeModal("sync-modal");
           await onProfileAction(null, {action:"launch", id:destination});
@@ -1163,7 +1165,7 @@
         syncPhase("done", [
           es ? `Proyectos creados · ${r.created}` : `Projects created · ${r.created}`,
           syncSummary(r), "",
-          es ? "Si no aparecen, vuelve a abrir el perfil de destino." : "Reopen the destination profile if needed."
+          es ? "Si no aparecen, sal por completo del perfil de destino desde la bandeja de Windows y vuelve a abrirlo. Cerrar la ventana con × puede dejarlo activo." : "If missing, quit the destination from the Windows tray and reopen it. Closing the window with × can leave it running."
         ].join("\n"));
       } catch (err) {
         syncPhase("done", (es ? "No se completó la copia. Revisa el destino. " : "Copy incomplete. Check the destination. ") + errText(err));
