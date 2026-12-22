@@ -6,11 +6,11 @@
 
 <p align="center">
   Switch between ChatGPT/Codex desktop profiles without signing out.<br>
-  <strong>v1.1.1 · Windows x64 · Portable · Rust + Tauri 2 · MIT</strong>
+  <strong>v1.1.2 · Windows x64 · Portable · Rust + Tauri 2 · MIT</strong>
 </p>
 
 <p align="center">
-  <a href="https://github.com/johiny/multigpt/releases/download/v1.1.1/MultiGPT-1.1.1-windows-x64-portable.zip">Download for Windows x64</a> ·
+  <a href="https://github.com/johiny/multigpt/releases/download/v1.1.2/MultiGPT-1.1.2-windows-x64-portable.zip">Download for Windows x64</a> ·
   <a href="#quick-start">Quick start</a> ·
   <a href="#command-line">CLI</a> ·
   <a href="#local-mcp-server">MCP</a> ·
@@ -26,7 +26,7 @@
 ## Quick start
 
 1. Install the ChatGPT or Codex desktop app on Windows x64 to open profile windows. The graphical manager also requires Microsoft Edge WebView2 Runtime.
-2. Extract the [portable ZIP](https://github.com/johiny/multigpt/releases/tag/v1.1.1) to a permanent folder such as `C:\Tools\MultiGPT`. Launch `multigpt.exe` for the desktop picker or use `multigpt-cli.exe` for the [CLI](#command-line) and [MCP server](#local-mcp-server). No installer is required.
+2. Extract the [portable ZIP](https://github.com/johiny/multigpt/releases/tag/v1.1.2) to a permanent folder such as `C:\Tools\MultiGPT`. Launch `multigpt.exe` for the desktop picker or use `multigpt-cli.exe` for the [CLI](#command-line) and [MCP server](#local-mcp-server). No installer is required.
 3. Choose **New profile**, give it a name, and select **ChatGPT account** or **API key**. Use **Open** to sign in inside the official app.
 4. Press **Ctrl + Alt + G**, type a name, then press **Enter**. MultiGPT opens the profile or brings its existing window to the front.
 
@@ -35,10 +35,10 @@ The Windows Codex CLI is required for usage checks, conversation sync and MCP me
 **Updating?** Quit MultiGPT from the tray and disconnect any running MultiGPT MCP clients. Replace both executables in the same folder, then reconnect. Your accounts, preferences and sessions stay on your Windows user profile. See the [Spanish quick-start guide](docs/portable.txt).
 
 To verify the download in PowerShell, compare the hash with the matching entry in
-[SHA256SUMS.txt](https://github.com/johiny/multigpt/releases/download/v1.1.1/SHA256SUMS.txt).
+[SHA256SUMS.txt](https://github.com/johiny/multigpt/releases/download/v1.1.2/SHA256SUMS.txt).
 
 ```powershell
-Get-FileHash .\MultiGPT-1.1.1-windows-x64-portable.zip -Algorithm SHA256
+Get-FileHash .\MultiGPT-1.1.2-windows-x64-portable.zip -Algorithm SHA256
 ```
 
 ## Command line

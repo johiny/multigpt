@@ -1,4 +1,5 @@
 /target
+/Portable/
 **/target
 node_modules
 *.log
