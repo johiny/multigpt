@@ -1,5 +1,6 @@
 mod codex;
 
+use multigpt_core::limits::LimitsError;
 use multigpt_core::{process::ProcessIndex, CloseOutcome, Error, Result, Workspace};
 use serde_json::{json, Value};
 use std::io::{self, BufRead, Write};
@@ -19,6 +20,13 @@ fn tools(enabled: bool) -> Vec<Value> {
         "inputSchema":{"type":"object","properties":{},"additionalProperties":false},
         "annotations":{"readOnlyHint":true,"openWorldHint":false}
     })];
+    result.push(json!({
+        "name":"get_usage",
+        "description":"Read the selected profile's live Codex quota using the installed Codex CLI: plan, used and remaining percent, and reset time per window. Read-only; it does not send messages or consume quota.",
+        "inputSchema":{"type":"object","properties":{"profile_id":{"type":"string","minLength":1}},
+            "required":["profile_id"],"additionalProperties":false},
+        "annotations":{"readOnlyHint":true,"openWorldHint":false}
+    }));
     if enabled {
         for (name, description) in [
             ("open_profile","Open or focus this desktop profile."),
@@ -42,8 +50,37 @@ fn tools(enabled: bool) -> Vec<Value> {
 }
 
 impl Session<'_> {
+    fn usage(&self, args: &Value) -> std::result::Result<Value, &'static str> {
+        let fields = args.as_object().ok_or("Expected an object")?;
+        if fields.keys().any(|key| key != "profile_id") {
+            return Err("Unexpected argument");
+        }
+        let id = fields
+            .get("profile_id")
+            .and_then(Value::as_str)
+            .filter(|value| !value.trim().is_empty())
+            .ok_or("Missing profile_id")?;
+        if !self.allowed.is_empty() && !self.allowed.contains(&id) {
+            return Err("Profile not authorized");
+        }
+        let profile = {
+            let workspace = Workspace::load().map_err(|_| "Workspace unavailable")?;
+            workspace.profile(id).cloned().ok_or("Unknown profile")?
+        }; // Do not hold the shared workspace lock while waiting for Codex.
+        let report = multigpt_core::limits::report(&profile).map_err(|error| match error {
+            LimitsError::MissingCli => "Codex CLI is not installed",
+            LimitsError::MissingAuth => "Profile is not signed in with a ChatGPT account",
+            LimitsError::UnsupportedAccount => "Only ChatGPT-account profiles have Codex quota",
+            LimitsError::Unavailable => "Codex did not return usage data",
+        })?;
+        serde_json::to_value(report).map_err(|_| "Codex did not return usage data")
+    }
+
     fn invoke(&mut self, name: &str, args: &Value) -> std::result::Result<Value, &'static str> {
         let fields = args.as_object().ok_or("Expected an object")?;
+        if name == "get_usage" {
+            return self.usage(args);
+        }
         if name == "list_profiles" && fields.is_empty() {
             let profiles = Workspace::load()
                 .map_err(|_| "Workspace unavailable")?
@@ -229,21 +266,63 @@ mod tests {
             .is_none());
         let response = session.handle(list.clone()).unwrap();
         assert_eq!(response["id"], "a");
-        assert_eq!(response["result"]["tools"].as_array().unwrap().len(), 1);
+        assert_eq!(response["result"]["tools"].as_array().unwrap().len(), 2);
+        assert_eq!(response["result"]["tools"][1]["name"], "get_usage");
         session.allowed.push("work");
         assert_eq!(
             session.handle(list).unwrap()["result"]["tools"]
                 .as_array()
                 .unwrap()
                 .len(),
-            4
+            5
         );
-        for name in ["open_profile", "close_profile", "send_message"] {
+        for name in ["open_profile", "close_profile", "send_message", "get_usage"] {
             let request = json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":name,"arguments":{"profile_id":"personal"}}});
             assert_eq!(session.handle(request).unwrap()["result"]["isError"], true);
             assert!(session
                 .invoke(name, &json!({"profile_id":"work","command":"unexpected"}))
                 .is_err());
         }
+    }
+
+    #[test]
+    fn usage_tool_is_read_only_and_validates_arguments() {
+        let mut session = Session::default();
+        session.handle(json!({"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}));
+        session.allowed.push("work");
+        let listed = session
+            .handle(json!({"jsonrpc":"2.0","id":"t","method":"tools/list"}))
+            .unwrap();
+        let usage = listed["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|tool| tool["name"] == "get_usage")
+            .unwrap()
+            .clone();
+        assert_eq!(usage["annotations"]["readOnlyHint"], true);
+        assert_eq!(usage["inputSchema"]["required"], json!(["profile_id"]));
+        assert_eq!(
+            session.invoke("get_usage", &json!({})).unwrap_err(),
+            "Missing profile_id"
+        );
+        assert_eq!(
+            session
+                .invoke("get_usage", &json!({"profile_id":" "}))
+                .unwrap_err(),
+            "Missing profile_id"
+        );
+        assert_eq!(
+            session
+                .invoke("get_usage", &json!({"profile_id":"personal"}))
+                .unwrap_err(),
+            "Profile not authorized"
+        );
+        assert_eq!(
+            session
+                .invoke("get_usage", &json!({"profile_id":"work","extra":true}))
+                .unwrap_err(),
+            "Unexpected argument"
+        );
     }
 }

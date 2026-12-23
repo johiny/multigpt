@@ -8,13 +8,20 @@ MultiGPT · Windows x64 · Edición portable
 
 También puedes usar .\multigpt-cli.exe --help en PowerShell sin abrir el
 gestor gráfico. Ejecuta .\multigpt-cli.exe list para ver los identificadores.
-La CLI y el gestor comparten los perfiles del usuario de Windows.
+.\multigpt-cli.exe usage "ID o nombre" consulta la cuota de Codex del perfil
+con la CLI de Codex instalada (ventanas de 5 h y semanal, con reinicio en hora
+local); --json devuelve el mismo informe que el MCP. La CLI y el gestor
+comparten los perfiles del usuario de Windows.
 
 Para conectar un agente por MCP, configura multigpt-cli.exe como servidor
 stdio con los argumentos mcp --profile trabajo --profile personal. Sustituye
 los ejemplos por los ID exactos que quieras autorizar. Con solo mcp se pueden
-listar todos los perfiles, sin abrirlos, cerrarlos ni enviar mensajes.
-Las herramientas son list_profiles, open_profile, close_profile y send_message.
+listar todos los perfiles y consultar su cuota con get_usage, sin abrirlos,
+cerrarlos ni enviar mensajes. Con --profile, get_usage solo responde por esos
+ID. Las herramientas son list_profiles, get_usage, open_profile, close_profile
+y send_message. get_usage devuelve profile_id, name, plan, checked_at y
+windows (window_duration_mins, used_percent, remaining_percent, resets_at y
+resets_at_iso); no consume cuota.
 close_profile verifica que el perfil se haya detenido. Si sigue activo, devuelve
 un error. Solo con autorización expresa, añade "force": true para forzar el
 cierre de inmediato, sin esperar el cierre normal. En la CLI usa close ID

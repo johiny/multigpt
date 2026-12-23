@@ -6,11 +6,11 @@
 
 <p align="center">
   Switch between ChatGPT/Codex desktop profiles without signing out.<br>
-  <strong>v1.1.2 · Windows x64 · Portable · Rust + Tauri 2 · MIT</strong>
+  <strong>v1.1.3 · Windows x64 · Portable · Rust + Tauri 2 · MIT</strong>
 </p>
 
 <p align="center">
-  <a href="https://github.com/johiny/multigpt/releases/download/v1.1.2/MultiGPT-1.1.2-windows-x64-portable.zip">Download for Windows x64</a> ·
+  <a href="https://github.com/johiny/multigpt/releases/download/v1.1.3/MultiGPT-1.1.3-windows-x64-portable.zip">Download for Windows x64</a> ·
   <a href="#quick-start">Quick start</a> ·
   <a href="#command-line">CLI</a> ·
   <a href="#local-mcp-server">MCP</a> ·
@@ -26,7 +26,7 @@
 ## Quick start
 
 1. Install the ChatGPT or Codex desktop app on Windows x64 to open profile windows. The graphical manager also requires Microsoft Edge WebView2 Runtime.
-2. Extract the [portable ZIP](https://github.com/johiny/multigpt/releases/tag/v1.1.2) to a permanent folder such as `C:\Tools\MultiGPT`. Launch `multigpt.exe` for the desktop picker or use `multigpt-cli.exe` for the [CLI](#command-line) and [MCP server](#local-mcp-server). No installer is required.
+2. Extract the [portable ZIP](https://github.com/johiny/multigpt/releases/tag/v1.1.3) to a permanent folder such as `C:\Tools\MultiGPT`. Launch `multigpt.exe` for the desktop picker or use `multigpt-cli.exe` for the [CLI](#command-line) and [MCP server](#local-mcp-server). No installer is required.
 3. Choose **New profile**, give it a name, and select **ChatGPT account** or **API key**. Use **Open** to sign in inside the official app.
 4. Press **Ctrl + Alt + G**, type a name, then press **Enter**. MultiGPT opens the profile or brings its existing window to the front.
 
@@ -35,10 +35,10 @@ The Windows Codex CLI is required for usage checks, conversation sync and MCP me
 **Updating?** Quit MultiGPT from the tray and disconnect any running MultiGPT MCP clients. Replace both executables in the same folder, then reconnect. Your accounts, preferences and sessions stay on your Windows user profile. See the [Spanish quick-start guide](docs/portable.txt).
 
 To verify the download in PowerShell, compare the hash with the matching entry in
-[SHA256SUMS.txt](https://github.com/johiny/multigpt/releases/download/v1.1.2/SHA256SUMS.txt).
+[SHA256SUMS.txt](https://github.com/johiny/multigpt/releases/download/v1.1.3/SHA256SUMS.txt).
 
 ```powershell
-Get-FileHash .\MultiGPT-1.1.2-windows-x64-portable.zip -Algorithm SHA256
+Get-FileHash .\MultiGPT-1.1.3-windows-x64-portable.zip -Algorithm SHA256
 ```
 
 ## Command line
@@ -55,6 +55,8 @@ cd C:\Tools\MultiGPT
 .\multigpt-cli.exe --help
 .\multigpt-cli.exe list
 .\multigpt-cli.exe list --json
+.\multigpt-cli.exe usage "Work"
+.\multigpt-cli.exe usage "Work" --json
 .\multigpt-cli.exe create "Work"
 .\multigpt-cli.exe open "Work"
 .\multigpt-cli.exe switch "Work"
@@ -74,7 +76,13 @@ for remaining processes. If the profile stays open, save your work before using
 signing in. Keep the CLI at its original path for those shortcuts.
 `discover` accepts an optional search folder. Pass the exact home path to
 `import`. JSON listing only includes ID, name, group and running status.
-Use the GUI for API key entry, quota checks and conversation sync.
+`usage` reads the selected profile's live Codex quota with the installed Codex
+CLI (same app-server query as the picker) and prints the 5-hour and weekly
+windows with used and remaining percent plus local reset time. `--json` prints
+the same report the MCP tool returns. It requires a signed-in ChatGPT-account
+profile, a current Windows Codex CLI and network access; it does not send
+messages or consume quota.
+Use the GUI for API key entry and conversation sync.
 
 ## Local MCP server
 
@@ -90,17 +98,28 @@ tool_timeout_sec = 150
 default_tools_approval_mode = "prompt"
 ```
 
-With `args = ["mcp"]` only `list_profiles`
-is available and shows all profile IDs, names, groups and running status.
-Each repeated `--profile` grants access to that exact ID and hides unlisted
-profiles. Only grant access to accounts the agent may use. No port is opened.
+With `args = ["mcp"]` only `list_profiles` and the read-only `get_usage`
+are available; `list_profiles` shows all profile IDs, names, groups and running
+status. Each repeated `--profile` grants access to that exact ID and hides unlisted
+profiles; `get_usage` then only answers for those IDs. Only grant access to
+accounts the agent may use. No port is opened.
 
 | Tool | Arguments | Effect |
 | --- | --- | --- |
 | `list_profiles` | `{}` | Show profiles visible to the client |
+| `get_usage` | `{"profile_id":"work"}` | Return that profile's live Codex quota report (read-only) |
 | `open_profile` | `{"profile_id":"work"}` | Launch or focus the desktop window |
 | `close_profile` | `{"profile_id":"work"}` | Request normal closure and verify profile exit |
 | `send_message` | `{"profile_id":"work","message":"Explain this idea"}` | Start a Codex thread and return `profile_id`, `thread_id` and `reply` |
+
+`get_usage` is available with or without `--profile` IDs and returns
+`profile_id`, `name`, `plan`, `checked_at` and a `windows` array. Each window
+includes `window_duration_mins` (300 for the 5-hour limit, 10080 for the weekly
+limit), `used_percent`, `remaining_percent`, `resets_at` and `resets_at_iso`.
+It requires a signed-in ChatGPT-account profile, a current Windows Codex CLI
+and network access; it does not send messages or consume quota. A disallowed
+profile returns `Profile not authorized`; unsupported profiles, a missing CLI
+or missing quota data return the matching tool error.
 
 MultiGPT allows up to five seconds for the first window to appear and the
 profile processes to exit. An already closed profile succeeds with
@@ -167,7 +186,9 @@ The list shows remaining Codex quota and reset times. Bars shrink and change
 from green through amber to red as quota runs out. Results stay in memory and refresh
 about every five minutes or at the next reset. Use **Refresh usage** in the
 three-dot menu to request an earlier update. MultiGPT never switches profiles
-automatically when a limit is reached.
+automatically when a limit is reached. On demand, `multigpt-cli usage <profile>`
+and the MCP `get_usage` tool run the same single-profile query without opening
+the picker.
 
 ## Copy a project or conversation
 

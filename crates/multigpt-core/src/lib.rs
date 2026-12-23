@@ -4,6 +4,7 @@ pub mod discovery;
 pub mod error;
 pub mod identity;
 pub mod launcher;
+pub mod limits;
 pub mod model;
 pub mod ops;
 pub mod paths;

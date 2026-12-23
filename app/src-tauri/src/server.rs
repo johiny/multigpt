@@ -1,32 +1,14 @@
 use std::{
     io::{BufRead, BufReader, Write},
-    path::{Path, PathBuf},
-    process::{Child, ChildStdin, Command, Stdio},
+    path::Path,
+    process::{Child, ChildStdin},
     sync::mpsc,
     time::Duration,
 };
 use serde_json::{json, Value};
 
 pub fn spawn(home: &Path) -> Result<Child, String> {
-    let root = std::env::var_os("LOCALAPPDATA").map(PathBuf::from)
-        .ok_or("missing_cli")?.join("OpenAI/Codex/bin");
-    let exe = std::fs::read_dir(root).map_err(|_| "missing_cli")?
-        .flatten().map(|e| e.path().join("codex.exe"))
-        .filter(|p| p.is_file())
-        .max_by_key(|p| p.metadata().and_then(|m| m.modified()).ok())
-        .ok_or("missing_cli")?;
-    let mut cmd = Command::new(exe);
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x0800_0000);
-    }
-    cmd.arg("app-server").current_dir(&home)
-        .env("CODEX_HOME", &home)
-        .env_remove("OPENAI_API_KEY").env_remove("CODEX_API_KEY")
-        .env_remove("OPENAI_BASE_URL")
-        .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null())
-        .spawn().map_err(|_| "missing_cli".into())
+    multigpt_core::limits::spawn_codex(home).map_err(|_| "missing_cli".to_string())
 }
 
 pub struct Server {

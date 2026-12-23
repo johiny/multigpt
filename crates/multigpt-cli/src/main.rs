@@ -1,5 +1,6 @@
 mod mcp;
 
+use multigpt_core::limits::{self, LimitsError, UsageReport};
 use multigpt_core::{discovery, process::ProcessIndex, CloseOutcome, Error, Profile, Result, Workspace};
 use serde_json::json;
 use std::{env, path::Path, process::ExitCode};
@@ -9,6 +10,7 @@ const HELP: &str = "MultiGPT CLI — gestor de perfiles para Windows
 Uso: multigpt-cli <comando>
 
   list [--json]          Lista perfiles y estado sin mostrar credenciales
+  usage <perfil> [--json] Consulta la cuota de Codex del perfil (ventanas 5 h y semanal)
   open <perfil>          Abre el perfil o activa su ventana (alias: switch)
   close <perfil> [--force]  Verifica el cierre. --force puede perder trabajo sin guardar
   create <nombre>        Crea un perfil ChatGPT sin abrirlo
@@ -19,6 +21,75 @@ Uso: multigpt-cli <comando>
   --help                 Muestra esta ayuda
 
 Usa el ID o el nombre completo. Escribe entre comillas los nombres y rutas con espacios.";
+
+fn percent(value: f64) -> String {
+    if value.fract() == 0.0 {
+        format!("{value:.0}")
+    } else {
+        format!("{value:.1}")
+    }
+}
+
+fn usage_error(error: LimitsError) -> Error {
+    let message = match error {
+        LimitsError::MissingCli => {
+            "No se encontró el Codex CLI instalado en %LOCALAPPDATA%\\OpenAI\\Codex\\bin (necesario para consultar la cuota)."
+        }
+        LimitsError::MissingAuth => {
+            "El perfil no tiene una sesión de ChatGPT iniciada (falta auth.json en su CODEX_HOME)."
+        }
+        LimitsError::UnsupportedAccount => "Solo los perfiles con cuenta de ChatGPT tienen cuota de Codex.",
+        LimitsError::Unavailable => {
+            "Codex no devolvió la cuota del perfil. Comprueba el Codex CLI y la conexión."
+        }
+    };
+    Error::msg(message)
+}
+
+fn print_usage(report: &UsageReport) {
+    println!("Perfil: {} ({})", report.name, report.profile_id);
+    if let Some(plan) = &report.plan {
+        println!("Plan: {plan}");
+    }
+    for window in &report.windows {
+        let label = match window.window_duration_mins {
+            Some(300) => "Cuota 5 h".to_string(),
+            Some(10080) => "Cuota semanal".to_string(),
+            Some(mins) => format!("Ventana {mins} min"),
+            None => "Ventana".to_string(),
+        };
+        let mut line = format!(
+            "{label}: usado {}% · restante {}%",
+            percent(window.used_percent),
+            percent(window.remaining_percent)
+        );
+        if let Some(resets) = window.resets_at {
+            if let Some(local) = chrono::DateTime::from_timestamp(resets, 0)
+                .map(|when| when.with_timezone(&chrono::Local))
+            {
+                line.push_str(&format!(" · reinicia {}", local.format("%Y-%m-%d %H:%M")));
+            }
+        }
+        println!("{line}");
+    }
+}
+
+fn usage(selector: &str, as_json: bool) -> Result<()> {
+    // Resolve the profile and release the workspace lock before querying Codex.
+    let profile = {
+        let workspace = Workspace::load()?;
+        let id = resolve(&workspace.data.profiles, selector)?.to_owned();
+        workspace.profile(&id).cloned().ok_or_else(|| Error::msg("Perfil no encontrado."))?
+    };
+    let report = limits::report(&profile).map_err(usage_error)?;
+    if as_json {
+        println!("{}", serde_json::to_string(&report)?);
+    } else {
+        print_usage(&report);
+    }
+    Ok(())
+}
+
 
 fn resolve<'a>(profiles: &'a [Profile], selector: &str) -> Result<&'a str> {
     if let Some(profile) = profiles.iter().find(|item| item.id == selector) {
@@ -71,6 +142,8 @@ fn run(args: &[&str]) -> Result<()> {
         [] | ["--help" | "-h" | "help"] => println!("{HELP}"),
         ["--version" | "-V"] => println!("multigpt-cli {}", env!("CARGO_PKG_VERSION")),
         ["list"] => list(false)?,
+        ["usage", selector] if !selector.trim().is_empty() => usage(selector, false)?,
+        ["usage", selector, "--json"] if !selector.trim().is_empty() => usage(selector, true)?,
         ["mcp", options @ ..] => mcp::serve(options)?,
         ["list", "--json"] => list(true)?,
         ["discover"] => discover("")?,
@@ -152,5 +225,19 @@ mod tests {
         assert!(run(&["create", " "]).is_err());
         assert!(run(&["open", "one", "two"]).is_err());
         assert!(run(&["list", "--unknown"]).is_err());
+        assert!(run(&["usage"]).is_err());
+        assert!(run(&["usage", " "]).is_err());
+        assert!(run(&["usage", "work", "--unknown"]).is_err());
+    }
+
+    #[test]
+    fn help_lists_usage_command_and_errors_are_specific() {
+        assert!(HELP.contains("usage <perfil> [--json]"));
+        assert_eq!(
+            usage_error(LimitsError::MissingAuth).to_string(),
+            "El perfil no tiene una sesión de ChatGPT iniciada (falta auth.json en su CODEX_HOME)."
+        );
+        assert_eq!(percent(97.0), "97");
+        assert_eq!(percent(97.5), "97.5");
     }
 }
