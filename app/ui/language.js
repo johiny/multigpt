@@ -77,7 +77,7 @@ const spanish = {
   "Light": "Claro",
   "System": "Sistema",
   "Hide email addresses": "Ocultar correos electrónicos",
-  "Hide after switching": "Ocultar al cambiar de cuenta",
+  "Hide MultiGPT when opening a profile": "Ocultar MultiGPT al abrir un perfil",
   "Start in the tray with Windows": "Iniciar en la bandeja al entrar en Windows",
   "Drag profiles to reorder them. Favorites stay at the top. Ctrl + 1–9 selects a profile in list order.": "Arrastra los perfiles para ordenarlos. Los favoritos van primero. Usa Ctrl + 1–9 para abrir un perfil según su posición.",
   "Quick switching": "Cambio rápido",

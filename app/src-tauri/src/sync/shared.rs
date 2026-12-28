@@ -130,7 +130,9 @@ fn reconcile(left: &mut Side, right: &mut Side, choice: Option<&Choice>,
     }
     edges.sort_unstable();
     let mut claimed = HashSet::new();
-    for (_, _, first, second) in edges.into_iter().rev() {
+    let pairs = edges.len();
+    for (i, (_, _, first, second)) in edges.into_iter().rev().enumerate() {
+        progress("compare", i, pairs);
         let fresh_left = claimed.insert(first.clone());
         let fresh_right = claimed.insert(second.clone());
         if !fresh_left || !fresh_right { continue; }
@@ -176,14 +178,17 @@ fn reconcile(left: &mut Side, right: &mut Side, choice: Option<&Choice>,
     }
     if choice.is_some() && report.updated == 0 { return Err("changed".into()); }
     if conflicts.is_none() && choice.is_none() {
-        for thread in &left.catalog.threads {
+        let total = left.catalog.threads.len() + right.catalog.threads.len();
+        for (i, thread) in left.catalog.threads.iter().enumerate() {
+            progress("scan", i, total);
             if let Some(group) = left.group(thread) {
                 if !claimed.contains(&thread.id) && !known.contains(&thread.id) {
                     copy_new(left.server, right, thread, group, &mut report)?;
                 }
             }
         }
-        for thread in &right.catalog.threads {
+        for (i, thread) in right.catalog.threads.iter().enumerate() {
+            progress("scan", left.catalog.threads.len() + i, total);
             if let Some(group) = right.group(thread) {
                 if !claimed.contains(&thread.id) && !known.contains(&thread.id) {
                     copy_new(right.server, left, thread, group, &mut report)?;

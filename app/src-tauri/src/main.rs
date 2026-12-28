@@ -215,6 +215,7 @@ fn main() {
             limits::read_limits,
             sync::sync_catalog,
             sync::sync_copy,
+            sync::sync_progress,
             sync::sync_rules,
             sync::sync_enable,
             sync::sync_remove,

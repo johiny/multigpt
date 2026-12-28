@@ -1,7 +1,7 @@
 use crate::{server::Server, AppState};
 use multigpt_core::paths::{normalize_for_match, now_rfc3339};
 use serde::{Deserialize, Serialize};
-use tauri::Manager;
+use tauri::{Emitter, Manager};
 use multigpt_core::paths::{data_dir, now_millis};
 use std::sync::Mutex;
 use serde_json::{json, Value};
@@ -292,7 +292,8 @@ fn transfer(source: Catalog, src: &mut Server, dst: &mut Server, dir: &Path,
         };
         mapped.insert(p.id.clone(), (dest, Vec::<String>::new()));
     }
-    for thread in source.threads.iter().filter(|t| selected.contains(&t.id)) {
+    for (i, thread) in source.threads.iter().filter(|t| selected.contains(&t.id)).enumerate() {
+        progress("threads", i, selected.len());
         let revision = format!("{}:{}", thread.id, thread.updated);
         let link = latest.get(thread.id.as_str());
         let previous = link.map(|entry| entry.2).filter(|id| active.contains(id));
@@ -374,6 +375,7 @@ fn transfer(source: Catalog, src: &mut Server, dst: &mut Server, dir: &Path,
         }
         if incomplete { report.incomplete += 1; }
     }
+    progress("finish", selected.len(), selected.len());
     for (project, ids) in mapped.values() {
         register_sidebar(dir, project, ids, &mut report);
     }
@@ -381,18 +383,58 @@ fn transfer(source: Catalog, src: &mut Server, dst: &mut Server, dir: &Path,
 }
 
 #[tauri::command]
-pub async fn sync_copy(state: tauri::State<'_, AppState>, source: String, destination: String,
+pub async fn sync_copy(app: tauri::AppHandle, state: tauri::State<'_, AppState>, source: String, destination: String,
     projects: Vec<String>, threads: Vec<String>) -> Result<Report> {
     let from = home(&state, &source)?;
     let to = home(&state, &destination)?;
     if from == to { return Err("same".into()); }
     tauri::async_runtime::spawn_blocking(move || {
         let _guard = LOCK.try_lock().map_err(|_| "busy")?;
+        let _activity = Activity::start(&app, &source, &destination, None);
         copy(&mut Server::start(&from)?, &mut Server::start(&to)?, &to, projects, threads)
     }).await.map_err(|_| "server")?
 }
 
 static LOCK: Mutex<()> = Mutex::new(());
+
+// LOCK serializes transfers. Keep the snapshot readable while a server call blocks.
+static ACTIVE: Mutex<Option<Value>> = Mutex::new(None);
+
+#[tauri::command]
+pub fn sync_progress() -> Option<Value> {
+    ACTIVE.lock().ok()?.clone()
+}
+
+struct Activity<'a>(&'a tauri::AppHandle, Option<String>);
+
+impl<'a> Activity<'a> {
+    fn start(app: &'a tauri::AppHandle, source: &str, destination: &str, rule: Option<&Rule>) -> Self {
+        let id = rule.map(|r| r.id.clone());
+        if let Ok(mut active) = ACTIVE.lock() {
+            *active = Some(json!({"source":source, "destination":destination, "rule":id,
+                "shared":rule.is_some_and(|r| !r.peers.is_empty()), "stage":"prepare"}));
+        }
+        let _ = app.emit("sync-activity", json!({"running":true,"rule":id}));
+        Self(app, id)
+    }
+}
+
+impl Drop for Activity<'_> {
+    fn drop(&mut self) {
+        if let Ok(mut active) = ACTIVE.lock() { *active = None; }
+        let _ = self.0.emit("sync-activity", json!({"running":false,"rule":self.1}));
+    }
+}
+
+fn progress(stage: &str, done: usize, total: usize) {
+    if let Ok(mut active) = ACTIVE.lock() {
+        if let Some(data) = active.as_mut() {
+            data["stage"] = json!(stage);
+            data["done"] = json!(done);
+            data["total"] = json!(total);
+        }
+    }
+}
 
 #[derive(Deserialize, Serialize, PartialEq, Debug)]
 pub struct Account {
@@ -502,7 +544,7 @@ fn automatic_threads(source: &Catalog, projects: &[Project], copies: HashMap<Str
 
 #[tauri::command]
 pub fn sync_enable(state: tauri::State<'_, AppState>, source: String, destination: String,
-    accounts: [Account; 2], projects: Vec<Project>, minutes: u64, peers: Option<Vec<Project>>) -> Result<()> {
+    accounts: [Account; 2], projects: Vec<Project>, minutes: u64, peers: Option<Vec<Project>>) -> Result<String> {
     let _guard = LOCK.try_lock().map_err(|_| "busy")?;
     let mut items = rules()?;
     let rule = Rule { id: Uuid::new_v4().to_string(), source, destination, accounts,
@@ -518,8 +560,10 @@ pub fn sync_enable(state: tauri::State<'_, AppState>, source: String, destinatio
     }) {
         return Err("duplicate".into());
     }
+    let id = rule.id.clone();
     items.push(rule);
-    save_rules(&items)
+    save_rules(&items)?;
+    Ok(id)
 }
 
 #[tauri::command]
@@ -539,6 +583,7 @@ pub async fn sync_now(app: tauri::AppHandle, id: String, choice: Option<shared::
         let _guard = LOCK.try_lock().map_err(|_| "busy")?;
         let mut items = rules()?;
         let rule = items.iter_mut().find(|rule| rule.id == id).ok_or("changed")?;
+        let _activity = Activity::start(&app, &rule.source, &rule.destination, Some(rule));
         let result = rule.run(&app.state::<AppState>(), choice.as_ref());
         if choice.is_some() && result.is_err() { return result.map(|_| ()); }
         rule.record(result);
@@ -553,13 +598,14 @@ impl Rule {
     }
 }
 
-fn tick(state: &AppState) -> Result<()> {
+fn tick(app: &tauri::AppHandle) -> Result<()> {
     let _guard = LOCK.try_lock().map_err(|_| "busy")?;
     let mut items = rules()?;
     let now = now_millis() as u64;
     if let Some(rule) = items.iter_mut().filter(|rule| rule.due(now))
         .min_by_key(|rule| rule.history.first().map_or(0, |run| run.time)) {
-        rule.record(rule.run(state, None));
+        let _activity = Activity::start(app, &rule.source, &rule.destination, Some(rule));
+        rule.record(rule.run(&app.state::<AppState>(), None));
         save_rules(&items)?;
     }
     Ok(())
@@ -568,7 +614,7 @@ fn tick(state: &AppState) -> Result<()> {
 pub fn schedule(app: tauri::AppHandle) {
     std::thread::spawn(move || loop {
         std::thread::sleep(std::time::Duration::from_secs(15));
-        if let Err(error) = tick(&app.state::<AppState>()) {
+        if let Err(error) = tick(&app) {
             if error != "busy" { eprintln!("Sync: {error}"); }
         }
     });
@@ -699,9 +745,10 @@ mod tests {
         assert_eq!(result.threads[0].project.as_ref(),Some(&result.projects[0].id));
         let turns = dst.pages("thread/turns/list",json!({"threadId":result.threads[0].id,"itemsView":"full"})).unwrap();
         assert_eq!(messages(&turns[0]),vec![("user","hola".into()),("assistant","respuesta".into())]);
-        let sidebar = sidebar::fixture(&b);
+        assert_eq!((report.sidebar_updated,report.sidebar_pending),(1,0));
+        let sidebar = rusqlite::Connection::open(b.join(".codex-global-state.sqlite")).unwrap();
         let report = copy(&mut src,&mut dst,&b,vec![project["project"]["id"].as_str().unwrap().into()],vec![id]).unwrap();
-        assert_eq!((report.skipped,report.copied,report.created,report.sidebar_updated),(1,0,0,1));
+        assert_eq!((report.skipped,report.copied,report.created,report.sidebar_updated),(1,0,0,0));
         let raw:String = sidebar.query_row("SELECT value FROM settings WHERE key='thread-project-assignments'",[],|row|row.get(0)).unwrap();
         assert!(serde_json::from_str::<Value>(&raw).unwrap()[&result.threads[0].id]["projectId"].is_string());
         drop(sidebar);

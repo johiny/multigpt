@@ -1,13 +1,17 @@
 //! The desktop sidebar uses local IDs, distinct from app-server project IDs.
-//! Edit only the destination's existing settings store, never its history DB.
+//! Initialize the desktop settings store only for profiles without prior state.
 use super::{key, now_millis, roots, Project};
 use rusqlite::{params, Connection, OpenFlags, OptionalExtension, TransactionBehavior};
 use serde_json::{json, Value};
-use std::{path::Path, time::Duration};
+use std::{fs, path::Path, time::Duration};
 use uuid::Uuid;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 const GLOBAL: &str = "global";
+const STORE: &str = ".codex-global-state.sqlite";
+const SCHEMA: &str = "CREATE TABLE settings(scope TEXT NOT NULL, key TEXT NOT NULL,
+    value TEXT NOT NULL, PRIMARY KEY(scope,key)) WITHOUT ROWID;
+    PRAGMA user_version = 1;";
 const MAPPING: &str = "app-server-project-id-by-legacy-project-id-by-host";
 const ORDER: &str = "unified-sidebar-project-order-v1";
 
@@ -37,10 +41,43 @@ fn save(db: &Connection, scope: &str, name: &str, value: &Value) -> Result<()> {
 }
 
 pub(super) fn register(dir: &Path, project: &Project, threads: &[String]) -> Result<bool> {
-    let mut db = Connection::open_with_flags(
-        dir.join(".codex-global-state.sqlite"),
-        OpenFlags::SQLITE_OPEN_READ_WRITE,
-    )?;
+    let path = dir.join(STORE);
+    if !path.try_exists()? {
+        // Let Codex migrate legacy settings and recover interrupted writes itself.
+        for suffix in [
+            "json",
+            "json.bak",
+            "sqlite-wal",
+            "sqlite-shm",
+            "sqlite-journal",
+        ] {
+            if dir
+                .join(format!(".codex-global-state.{suffix}"))
+                .try_exists()?
+            {
+                return Err("existing desktop state needs migration or recovery".into());
+            }
+        }
+        // Publish a complete database without replacing one created concurrently.
+        let tmp = dir.join(format!(".multigpt-sidebar-{}.sqlite", Uuid::new_v4()));
+        let result = (|| -> Result<()> {
+            let mut db = Connection::open(&tmp)?;
+            let tx = db.transaction()?;
+            tx.execute_batch(SCHEMA)?;
+            update(&tx, dir, project, threads)?;
+            tx.commit()?;
+            db.close().map_err(|(_, err)| err)?;
+            Ok(())
+        })();
+        let published = result.and_then(|_| Ok(fs::hard_link(&tmp, &path)?));
+        let _ = fs::remove_file(&tmp);
+        match published {
+            Ok(()) => return Ok(true),
+            Err(err) if !path.try_exists()? => return Err(err),
+            Err(_) => {} // Codex created the store first. Merge under its write lock.
+        }
+    }
+    let mut db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
     db.busy_timeout(Duration::from_secs(2))?;
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let changed = update(&tx, dir, project, threads)?;
@@ -170,11 +207,7 @@ fn update(db: &Connection, dir: &Path, project: &Project, threads: &[String]) ->
 #[cfg(test)]
 pub(super) fn fixture(dir: &Path) -> Connection {
     let db = Connection::open(dir.join(".codex-global-state.sqlite")).unwrap();
-    db.execute_batch(
-        "CREATE TABLE settings(scope TEXT NOT NULL, key TEXT NOT NULL,
-        value TEXT NOT NULL, PRIMARY KEY(scope,key)) WITHOUT ROWID;",
-    )
-    .unwrap();
+    db.execute_batch(SCHEMA).unwrap();
     save(
         &db,
         "electron-owner-atoms:test",
@@ -199,7 +232,30 @@ mod tests {
             roots: vec!["C:/Test".into()],
         };
         let ids = ["chat".to_string(), "second".to_string()];
+        let legacy = dir.join(".codex-global-state.json");
+        fs::write(&legacy, "{}").unwrap();
         assert!(register(&dir, &project, &ids).is_err());
+        assert!(!dir.join(STORE).exists());
+        fs::remove_file(legacy).unwrap();
+        assert!(register(&dir, &project, &ids).unwrap());
+        assert!(!register(&dir, &project, &ids).unwrap());
+        let fresh = Connection::open(dir.join(STORE)).unwrap();
+        assert_eq!(
+            fresh
+                .query_row("PRAGMA user_version", [], |r| r.get::<_, i32>(0))
+                .unwrap(),
+            1
+        );
+        assert_eq!(
+            load(&fresh, "project-order", json!([]))
+                .unwrap()
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
+        drop(fresh);
+        fs::remove_file(dir.join(STORE)).unwrap();
         let db = fixture(&dir);
         save(&db, GLOBAL, "project-order", &json!(["existing"])).unwrap();
         save(

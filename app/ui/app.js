@@ -11,7 +11,7 @@
     catch { return {}; }
   }
   const prefs = {
-    theme: "dark", language: "es", privacy: false, autoHide: true,
+    theme: "dark", language: "es", privacy: false, autoHide: false,
     favorites: [], order: [], recent: false, avatars: {}, ...savedPreferences(),
   };
   const savePrefs = () => localStorage.setItem("preferences", JSON.stringify(prefs));
@@ -521,6 +521,7 @@
     }
     if (id === "sync-modal") {
       if (sync.phase === "copy") return;
+      sync.queued = null;
       sync.request++;
       sync.search = null;
       sync.conflicts = [];
@@ -803,8 +804,64 @@
 
   const sync = { request: 0, phase: "select", catalog: null };
 
+  function renderProgress() {
+    const box = $("#sync-progress");
+    const p = sync.activity;
+    box.hidden = !p && !sync.queued && sync.phase !== "copy";
+    if (box.hidden) return;
+    const bar = box.querySelector("progress");
+    bar.removeAttribute("value");
+    let label = sync.queued ? (es ? "Primera copia en cola…" : "First copy queued…")
+      : (es ? "Preparando…" : "Preparing…");
+    if (p && S.data) {
+      const stages = {
+        prepare: es ? "Preparando copia" : "Preparing copy",
+        threads: es ? "Conversaciones procesadas" : "Conversations processed",
+        compare: es ? "Enlaces revisados" : "Links checked",
+        scan: es ? "Conversaciones revisadas en ambos perfiles" : "Conversations checked across both profiles",
+        finish: es ? "Finalizando copia" : "Finishing copy"
+      };
+      label = profileName(p.source) + (p.shared ? " ⇄ " : " → ") + profileName(p.destination)
+        + " · " + stages[p.stage];
+      if (p.total) {
+        bar.max = p.total;
+        bar.value = p.done;
+        label += " · " + p.done + " / " + p.total;
+      }
+    }
+    box.querySelector("div").textContent = label;
+  }
+
+  async function trackSync() {
+    clearTimeout(sync.timer);
+    const token = sync.poll = Symbol();
+    const activity = await call("sync_progress").catch(() => null);
+    if (token !== sync.poll) return;
+    sync.activity = activity;
+    $("#sync-btn").classList.toggle("syncing", !!activity);
+    renderProgress();
+    if (activity && !$("#sync-modal").hidden) sync.timer = setTimeout(trackSync, 350);
+  }
+
+  async function syncActivity({payload}) {
+    trackSync();
+    if (!payload.rule || $("#sync-modal").hidden) return;
+    if (payload.running) {
+      if (sync.queued === payload.rule) $("#sync-message").textContent = "";
+      return;
+    }
+    if (!$("#rules-list").hidden && !sync.running && !$("#rules-list .branch")) showRules();
+    if (sync.queued !== payload.rule) return;
+    const rules = await call("sync_rules").catch(() => []);
+    if (sync.queued !== payload.rule) return;
+    sync.queued = null;
+    const result = rules.find(rule => rule.id === payload.rule)?.history[0]?.result;
+    syncPhase("done", result?.Ok ? syncSummary(result.Ok) : syncError(result?.Err || "server"));
+  }
+
   function syncPhase(phase, message) {
     sync.phase = phase;
+    renderProgress();
     $("#sync-tools").hidden = phase !== "select";
     if (phase !== "select") sync.search = null;
     const choosing = phase === "select";
@@ -890,7 +947,7 @@
       pending = 0, failed, incomplete} = report;
     return [
       report.sidebar_updated && (es ? "Barra lateral del destino actualizada." : "Destination sidebar updated."),
-      report.sidebar_pending && (es ? "No se pudo actualizar la barra lateral. Abre el destino una vez, ciérralo por completo y repite la copia. Revisa también si el chat ya está asignado a otro proyecto." : "Could not update the sidebar. Open the destination once, quit it completely and retry the copy. Check for a conflicting project assignment."),
+      report.sidebar_pending && (es ? "No se pudo actualizar la barra lateral. Revisa si el chat ya pertenece a otro proyecto. Si hay ajustes antiguos, abre Codex para migrarlos. Cierra Codex por completo y repite la copia." : "Could not update the sidebar. Check for a conflicting project assignment. If there are legacy settings, open Codex to migrate them. Quit Codex completely and retry the copy."),
       es ? `Copias nuevas · ${copied}` : `New copies · ${copied}`,
       es ? `Actualizadas · ${updated} (+${added} mensajes)` : `Updated · ${updated} (+${added} messages)`,
       es ? `Sin cambios u omitidas · ${skipped}` : `Unchanged or skipped · ${skipped}`,
@@ -1062,6 +1119,7 @@
       $("#rules-list").hidden = $("#global-panel").hidden = true;
       $("#app").inert = true;
       $("#sync-modal").hidden = false;
+      trackSync();
       loadCatalog();
       $("#sync-from").focus();
     };
@@ -1148,8 +1206,8 @@
       if (minutes > 0) {
         syncPhase("copy", es ? "Guardando…" : "Saving…");
         try {
-          await call("sync_enable", {source, destination, minutes, accounts: sync.accounts, projects: chosen, peers: sync.peers});
-          syncPhase("done", es ? "Regla activa. La primera copia está en cola." : "Rule enabled. First copy queued.");
+          sync.queued = await call("sync_enable", {source, destination, minutes, accounts: sync.accounts, projects: chosen, peers: sync.peers});
+          syncPhase("done", es ? "Regla activa. Puedes cerrar esta ventana." : "Rule enabled. You can close this window.");
         } catch (error) { syncPhase("select", syncError(error)); }
         return;
       }
@@ -1452,6 +1510,7 @@
       S.view = "settings";
     }
     preferences();
+    window.__TAURI__.event.listen("sync-activity", syncActivity).then(trackSync);
     translateStatic(t, prefs.language);
     bindEvents();
     $("#profile-list").innerHTML = `<div class="empty">${t("Loading profiles…")}</div>`;

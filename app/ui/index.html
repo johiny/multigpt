@@ -61,7 +61,7 @@
           </div>
           <label class="check"><input type="checkbox" id="recent"><span>Sort by last use, favorites first</span></label>
           <label class="check"><input type="checkbox" id="privacy"><span>Hide email addresses</span></label>
-          <label class="check"><input type="checkbox" id="autoHide"><span>Hide after switching</span></label>
+          <label class="check"><input type="checkbox" id="autoHide"><span>Hide MultiGPT when opening a profile</span></label>
           <label class="check"><input type="checkbox" id="startup" disabled><span>Start in the tray with Windows</span></label>
           <p class="hint">Drag profiles to reorder them. Favorites stay at the top. Ctrl + 1–9 selects a profile in list order.</p>
         </section>
@@ -261,6 +261,10 @@
         <div class="grid-2">
           <label class="field"><span>From</span><select id="sync-from"></select></label>
           <label class="field"><span>To</span><select id="sync-to"></select></label>
+        </div>
+        <div id="sync-progress" hidden>
+          <div role="status"></div>
+          <progress aria-label="Sync conversations"></progress>
         </div>
         <div id="sync-tools">
           <label class="field"><span>Sync mode</span><select id="sync-mode">
