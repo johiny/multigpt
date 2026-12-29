@@ -16,3 +16,5 @@ pub use error::{Error, Result};
 pub use model::*;
 pub use ops::Workspace;
 pub use windows::CloseOutcome;
+#[cfg(windows)]
+pub mod taskbar;

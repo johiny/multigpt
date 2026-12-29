@@ -28,6 +28,7 @@
     view: "profiles",
     editing: null,
     pendingDelete: null,
+    closing: null,
     formColor: COLORS[0],
     authMode: "chat_gpt_account",
     busy: false,
@@ -59,14 +60,46 @@
     }
   }
 
-  let toastTimer = null;
+  const toastKinds = {
+    ok: ["Success", "M10 16l4 4 8-8", 3200],
+    info: ["Activity", "M7 16h5l3-7 3 14 3-7h4", 3200],
+    warn: ["Warning", "M16 10v7m0 4v.2", 6000],
+    error: ["Error", "M11.5 11.5l9 9m0-9-9 9", 6000],
+  };
+
+  let countdown;
   function toast(message, kind = "ok") {
     const el = $("#toast");
-    el.textContent = message;
-    el.className = `toast ${kind}`;
+    const [label, path, duration] = toastKinds[kind];
+    countdown?.cancel();
+    el.className = "toast " + kind;
+    el.querySelector(".toast-label").textContent = t(label);
+    el.querySelector(".toast-message").textContent = message;
+    el.querySelector(".toast-mark").setAttribute("d", path);
     el.hidden = false;
-    clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => { el.hidden = true; }, kind === "error" ? 6000 : 3200);
+
+    const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (!reduced) el.animate([{opacity: 0, transform: "translateY(6px)"}, {opacity: 1, transform: "none"}],
+      {duration: 180, easing: "ease-out"});
+    const timer = el.querySelector(".toast-time").animate(
+      reduced ? [] : [{transform: "scaleX(1)"}, {transform: "scaleX(0)"}], duration);
+    countdown = timer;
+    const dismiss = () => {
+      if (countdown !== timer) return;
+      countdown = null;
+      timer.cancel();
+      el.hidden = true;
+    };
+    const update = () => {
+      if (timer !== countdown) return;
+      if (el.matches(":hover, :focus-within")) timer.pause();
+      else timer.play();
+    };
+    timer.onfinish = dismiss;
+    el.querySelector(".toast-dismiss").onclick = dismiss;
+    el.onmouseenter = el.onmouseleave = el.onfocusin = update;
+    el.onfocusout = () => queueMicrotask(update);
+    update();
   }
 
   function fmtDate(iso) {
@@ -223,7 +256,7 @@
             if (low || renewed) {
               const message = low ? (es ? "Queda un 10 % o menos" : (prefs.language === "zh-CN" ? "剩余 10% 或更少" : "10% or less remaining"))
                 : (es ? "Límite renovado" : (prefs.language === "zh-CN" ? "额度已重置" : "Limit reset"));
-              toast(`${prefs.privacy ? "Codex" : view.profile.name} · ${message}`);
+              toast(`${prefs.privacy ? "Codex" : view.profile.name} · ${message}`, low ? "warn" : "ok");
             }
           }
           entry.windows = windows;
@@ -332,6 +365,7 @@
   function profileCard(view, index) {
     const p = view.profile;
     const id = esc(p.id);
+    const closing = S.closing === p.id;
     const favorite = prefs.favorites.includes(p.id);
     const account = p.auth_mode === "chat_gpt_account";
     const ident = account ? view.identity : null;
@@ -368,8 +402,12 @@
           </div>
           ${index < 9 ? `<span class="shortcut">Ctrl ${index+1}</span>` : ""}
           ${view.running
-            ? `<button class="btn switch" data-action="launch" data-id="${id}" aria-label="${es ? "Cambiar a" : (prefs.language === "zh-CN" ? "切换至" : "Switch to")} ${esc(p.name)}">${t("Switch")}</button>
-               <button class="icon-btn close-profile" data-action="close" data-id="${id}" title="${t("Close")} · ${esc(p.name)}" aria-label="${t("Close")} ${esc(p.name)}">×</button>`
+            ? `<button class="btn switch" ${closing ? "disabled" : ""} data-action="launch" data-id="${id}" aria-label="${es ? "Cambiar a" : (prefs.language === "zh-CN" ? "切换至" : "Switch to")} ${esc(p.name)}">${t("Switch")}</button>
+               <button class="icon-btn close-profile" data-action="close" data-id="${id}" ${closing ? 'disabled aria-busy="true"' : ""}
+                 title="${t(closing ? "Closing…" : "Exit profile including background tasks")} · ${esc(p.name)}"
+                 aria-label="${t(closing ? "Closing…" : "Close")} ${esc(p.name)}">${closing
+                   ? '<svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="8" cy="8" r="6" opacity=".18"/><circle cx="8" cy="8" r="6" stroke-dasharray="14 24" stroke-linecap="round"/></svg>'
+                   : "×"}</button>`
             : `<button class="btn" data-action="launch" data-id="${id}" aria-label="${t("Open")} ${esc(p.name)}">${t("Open")}</button>`}
         </div>
         ${account && ident ? limitPanel(limits) : ""}
@@ -763,14 +801,24 @@
           $("#search").value = "";
           renderProfiles();
           await win.hide();
-        } else if (!view.running) toast(es ? `Abriendo ${view.profile.name.trim()}…` : (prefs.language === "zh-CN" ? `正在打开 ${view.profile.name.trim()}…` : `Opening ${view.profile.name.trim()}…`));
+        } else if (!view.running) toast(es ? `Abriendo ${view.profile.name.trim()}…` : (prefs.language === "zh-CN" ? `正在打开 ${view.profile.name.trim()}…` : `Opening ${view.profile.name.trim()}…`), "info");
         scheduleStatusRefresh();
       });
     } else if (action === "close") {
       await act(button, async () => {
-        const closed = await call("close_profile", {id});
+        S.closing = id;
+        let closed, next;
+        try {
+          renderProfiles();
+          closed = await call("close_profile", {id});
+          next = await call("get_state");
+        } finally {
+          S.closing = null;
+          if (next) applyState(next);
+          else renderProfiles();
+        }
         toast(closed ? (es ? "Perfil cerrado." : (prefs.language === "zh-CN" ? "配置已关闭。" : "Profile closed."))
-          : (es ? "El perfil sigue activo. Guarda tu trabajo antes de usar ⋯ → Detener." : (prefs.language === "zh-CN" ? "配置仍在运行。使用 ⋯ → 停止之前请保存工作。" : "Profile still running. Save your work before using ⋯ → Stop.")));
+          : (es ? "El perfil sigue activo. Guarda tu trabajo antes de usar ⋯ → Detener." : (prefs.language === "zh-CN" ? "配置仍在运行。使用 ⋯ → 停止之前请保存工作。" : "Profile still running. Save your work before using ⋯ → Stop.")), closed ? "ok" : "warn");
         scheduleStatusRefresh();
       });
     } else if (action === "stop") {
@@ -1323,7 +1371,7 @@
         const next = await call("save_settings", { input: { app_path_override: value || null } });
         S.overrideDirty = false;
         applyState(next);
-        toast(next.detection.app_path ? t("App path saved.") : "Path saved, but no valid app was found there.");
+        toast(next.detection.app_path ? t("App path saved.") : "Path saved, but no valid app was found there.", next.detection.app_path ? "ok" : "warn");
       });
     });
 

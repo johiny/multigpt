@@ -75,6 +75,36 @@ pub fn running_pids(dir: &str) -> Vec<u32> {
     ProcessIndex::scan().pids(dir)
 }
 
+#[cfg(windows)]
+fn store_alias(exe: &Path, local: &Path) -> Option<std::path::PathBuf> {
+    // Direct execution inside WindowsApps loses the package identity used by
+    // the shell. The package-specific alias still accepts our argv and env.
+    let package = exe.parent()?.parent()?;
+    let name = package.file_name()?.to_str()?.to_ascii_lowercase();
+    if !name.starts_with("openai.codex_") || !name.ends_with("__2p2nqsd0c76g0")
+        || !package.parent()?.file_name()?.eq_ignore_ascii_case("WindowsApps")
+        || !exe.file_name()?.eq_ignore_ascii_case("ChatGPT.exe")
+        || !exe.parent()?.file_name()?.eq_ignore_ascii_case("app")
+    {
+        return None;
+    }
+    Some(local.join("Microsoft/WindowsApps/OpenAI.Codex_2p2nqsd0c76g0/chatgpt-desktop.exe"))
+}
+
+fn desktop_command(exe: &str) -> Command {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
+        if let Some(alias) = dirs::data_local_dir().and_then(|local| store_alias(Path::new(exe), &local)) {
+            if alias.symlink_metadata().is_ok_and(|m| m.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0) {
+                return Command::new(alias);
+            }
+        }
+    }
+    Command::new(exe)
+}
+
 /// Launch the desktop app for a profile with an isolated `CODEX_HOME` and `--user-data-dir`.
 pub fn launch(profile: &Profile, exe: &str, api_key: Option<&str>) -> Result<u32> {
     if !Path::new(exe).is_file() {
@@ -83,7 +113,7 @@ pub fn launch(profile: &Profile, exe: &str, api_key: Option<&str>) -> Result<u32
     std::fs::create_dir_all(&profile.user_data_dir)?;
     std::fs::create_dir_all(&profile.codex_home)?;
 
-    let mut cmd = Command::new(exe);
+    let mut cmd = desktop_command(exe);
     cmd.arg(format!("--user-data-dir={}", profile.user_data_dir))
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
@@ -139,6 +169,25 @@ pub fn stop(pids: &[u32]) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "requires an installed Store copy of ChatGPT with its alias enabled"]
+    fn installed_store_command_uses_alias() {
+        let exe = crate::detect::detect_codex_app(None).app_path.unwrap();
+        let command = desktop_command(&exe);
+        assert_eq!(Path::new(command.get_program()).file_name().unwrap(), "chatgpt-desktop.exe");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn alias_only_for_official_store_install() {
+        let local = Path::new(r"C:\Local");
+        let exe = Path::new(r"C:\Program Files\WindowsApps\OpenAI.Codex_26.1218.14179.0_x64__2p2nqsd0c76g0\app\ChatGPT.exe");
+        assert_eq!(store_alias(exe, local).unwrap(), local.join("Microsoft/WindowsApps/OpenAI.Codex_2p2nqsd0c76g0/chatgpt-desktop.exe"));
+        assert!(store_alias(Path::new(r"C:\custom\app\ChatGPT.exe"), local).is_none());
+        assert!(store_alias(&exe.with_file_name("other.exe"), local).is_none());
+    }
 
     #[test]
     fn only_exact_profile_arguments_match() {

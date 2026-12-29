@@ -294,7 +294,21 @@
     </div>
   </div>
 
-  <div id="toast" class="toast" hidden></div>
+  <div id="toast" class="toast" hidden>
+    <svg class="toast-icon" aria-hidden="true" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-linejoin="round" stroke-linecap="round">
+      <path d="M16 1.5 29 9v14l-13 7.5L3 23V9Z" fill="currentColor" fill-opacity=".09"/>
+      <path class="toast-mark" stroke-width="2.2"/>
+    </svg>
+    <div role="status" aria-atomic="true">
+      <div class="toast-label"></div>
+      <div class="toast-message"></div>
+    </div>
+    <button class="toast-dismiss" aria-label="Close" type="button">
+      <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="m4 4 8 8m0-8-8 8" stroke="currentColor" stroke-linecap="round" stroke-width="1.5"/></svg>
+    </button>
+    <span class="toast-time" aria-hidden="true"></span>
+  </div>
+
   <script src="language.js"></script>
   <script src="app.js"></script>
 </body>

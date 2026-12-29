@@ -108,7 +108,7 @@ async fn launch_profile(app: tauri::AppHandle, id: String) -> Result<UiState, St
 #[tauri::command]
 async fn close_profile(state: State<'_, AppState>, id: String) -> Result<bool, String> {
     let ws = state.workspace()?;
-    tauri::async_runtime::spawn_blocking(move || ws.close_profile(&id, false)
+    tauri::async_runtime::spawn_blocking(move || ws.exit_from_picker(&id)
         .map(|status| status != multigpt_core::CloseOutcome::StillRunning)
         .map_err(|error| error.to_string())).await.map_err(|error| error.to_string())?
 }
@@ -200,6 +200,8 @@ fn main() {
             .build())
         .setup(|app| {
             desktop::setup(app)?;
+            #[cfg(windows)]
+            multigpt_core::taskbar::watch_profile_windows();
             sync::schedule(app.handle().clone());
             if !std::env::args().any(|arg| arg == "--tray") {
                 desktop::open(app.handle(), std::env::args().collect());

@@ -2,9 +2,13 @@ MultiGPT · Windows x64 · Edición portable
 
 1. Extrae el ZIP en una carpeta estable de tu usuario. No requiere instalador.
 2. Si MultiGPT está abierto, termina las sincronizaciones y usa «Quit MultiGPT»
-   desde la bandeja de Windows. La X solo oculta el selector. Puedes dejar
+   desde la bandeja de Windows. La X de la ventana solo oculta el selector. Puedes dejar
    abiertas las ventanas de tus cuentas.
 3. Abre multigpt.exe. El atajo predeterminado es Ctrl + Alt + G.
+
+La × junto a «Cambiar» cierra el perfil. Guarda tu trabajo antes de usarla.
+Si el perfil queda en la bandeja sin ventanas visibles durante 1,5 segundos,
+MultiGPT termina los procesos restantes de ese perfil.
 
 También puedes usar .\multigpt-cli.exe --help en PowerShell sin abrir el
 gestor gráfico. Ejecuta .\multigpt-cli.exe list para ver los identificadores.

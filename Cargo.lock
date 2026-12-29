@@ -2072,7 +2072,7 @@ dependencies = [
 
 [[package]]
 name = "multigpt"
-version = "1.1.5"
+version = "1.1.6"
 dependencies = [
  "multigpt-core",
  "rusqlite",
@@ -2090,7 +2090,7 @@ dependencies = [
 
 [[package]]
 name = "multigpt-cli"
-version = "1.1.5"
+version = "1.1.6"
 dependencies = [
  "chrono",
  "multigpt-core",
@@ -2099,7 +2099,7 @@ dependencies = [
 
 [[package]]
 name = "multigpt-core"
-version = "1.1.5"
+version = "1.1.6"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -2109,6 +2109,7 @@ dependencies = [
  "sysinfo",
  "thiserror 2.0.21",
  "toml_edit 0.22.27",
+ "windows 0.62.2",
  "windows-sys 0.59.0",
 ]
 

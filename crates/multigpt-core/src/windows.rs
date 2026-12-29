@@ -44,6 +44,13 @@ impl Workspace {
         }
     }
 
+    /// The picker X means exit this profile, including its tray process.
+    /// Keep the workspace lock so a concurrent switch cannot race the fallback.
+    pub fn exit_from_picker(self, id: &str) -> Result<CloseOutcome> {
+        let profile = self.profile(id).ok_or_else(|| Error::msg("Profile not found"))?;
+        Ok(exit_picker_processes(&profile.user_data_dir))
+    }
+
     pub fn close_profile(self, id: &str, force: bool) -> Result<CloseOutcome> {
         let profile = self.profile(id).ok_or_else(|| Error::msg("Profile not found"))?;
         let dir = profile.user_data_dir.clone();
@@ -83,6 +90,44 @@ fn force_remaining(dir: &str, candidates: &[u32]) {
 
 #[cfg(not(windows))]
 fn force_remaining(_: &str, _: &[u32]) {}
+
+fn exit_picker_processes(dir: &str) -> CloseOutcome {
+    let original = process::running_pids(dir);
+    if original.is_empty() {
+        return CloseOutcome::AlreadyClosed;
+    }
+    close_windows(&original);
+    let start = Instant::now();
+    let mut hidden_since = None;
+    let mut forced = false;
+    loop {
+        let current = process::running_pids(dir);
+        if current.is_empty() {
+            return if forced { CloseOutcome::Forced } else { CloseOutcome::Closed };
+        }
+        if start.elapsed() >= Duration::from_secs(5) {
+            return CloseOutcome::StillRunning;
+        }
+        // Never sweep up a newly opened instance or bypass a visible prompt.
+        if !forced && current.iter().all(|pid| original.contains(pid)) && tray_only(&current) {
+            if hidden_since.get_or_insert_with(Instant::now).elapsed() >= Duration::from_millis(1500) {
+                force_remaining(dir, &current);
+                forced = true;
+            }
+        } else {
+            hidden_since = None;
+        }
+        std::thread::sleep(Duration::from_millis(150));
+    }
+}
+
+#[cfg(not(windows))]
+fn tray_only(_: &[u32]) -> bool { false }
+
+#[cfg(windows)]
+fn tray_only(pids: &[u32]) -> bool {
+    collect_windows(pids, true).is_some_and(|windows| windows.is_empty())
+}
 
 fn force_until_stopped(
     dir: &str,
@@ -151,11 +196,17 @@ fn verify_close(
 }
 
 #[cfg(windows)]
-fn profile_windows(pids: &[u32]) -> Vec<windows_sys::Win32::Foundation::HWND> {
+pub(crate) fn profile_windows(pids: &[u32]) -> Vec<windows_sys::Win32::Foundation::HWND> {
+    collect_windows(pids, false).unwrap_or_default()
+}
+
+#[cfg(windows)]
+fn collect_windows(pids: &[u32], include_dialogs: bool) -> Option<Vec<windows_sys::Win32::Foundation::HWND>> {
     use windows_sys::Win32::{Foundation::{BOOL, HWND, LPARAM}, UI::WindowsAndMessaging::*};
 
     struct Search<'a> {
         pids: &'a [u32],
+        include_dialogs: bool,
         found: Vec<HWND>,
     }
 
@@ -166,7 +217,7 @@ fn profile_windows(pids: &[u32]) -> Vec<windows_sys::Win32::Foundation::HWND> {
         unsafe {
             GetWindowThreadProcessId(hwnd, &mut pid);
             if search.pids.contains(&pid) && IsWindowVisible(hwnd) != 0
-                && GetWindow(hwnd, GW_OWNER).is_null() && GetWindowTextLengthW(hwnd) > 0
+                && (search.include_dialogs || (GetWindow(hwnd, GW_OWNER).is_null() && GetWindowTextLengthW(hwnd) > 0))
             {
                 search.found.push(hwnd);
             }
@@ -174,9 +225,9 @@ fn profile_windows(pids: &[u32]) -> Vec<windows_sys::Win32::Foundation::HWND> {
         1
     }
 
-    let mut search = Search { pids, found: Vec::new() };
-    unsafe { EnumWindows(Some(visit), &mut search as *mut Search<'_> as LPARAM); }
-    search.found
+    let mut search = Search { pids, include_dialogs, found: Vec::new() };
+    let ok = unsafe { EnumWindows(Some(visit), &mut search as *mut Search<'_> as LPARAM) };
+    (ok != 0).then_some(search.found)
 }
 
 #[cfg(windows)]
@@ -276,7 +327,9 @@ mod tests {
             let mut msg = std::mem::zeroed();
             while Instant::now() < deadline {
                 while PeekMessageW(&mut msg, hwnd, 0, 0, PM_REMOVE) != 0 {
-                    if msg.message != WM_CLOSE {
+                    if msg.message == WM_CLOSE && std::env::var("MULTIGPT_TEST_HIDE").as_deref() == Ok("yes") {
+                        ShowWindow(hwnd, SW_HIDE);
+                    } else if msg.message != WM_CLOSE {
                         DispatchMessageW(&msg);
                     }
                 }
@@ -284,6 +337,39 @@ mod tests {
             }
             DestroyWindow(hwnd);
         }
+    }
+
+    #[test]
+    fn picker_exits_tray_profile_and_preserves_visible_profile() {
+        let dir = std::env::temp_dir().join(format!("multigpt-picker-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let exe = dir.join("ChatGPT.exe");
+        std::fs::copy(std::env::current_exe().unwrap(), &exe).unwrap();
+        let spawn = |path: &str, hide: &str| std::process::Command::new(&exe)
+            .args(["--ignored", "--exact", "windows::tests::unresponsive_child", "--"])
+            .arg(format!("--user-data-dir={path}"))
+            .env("MULTIGPT_TEST_HIDE", hide)
+            .stdout(std::process::Stdio::null()).spawn().unwrap();
+        let path = dir.to_str().unwrap();
+        let other = format!("{path}-other");
+        let mut tray = spawn(path, "yes");
+        let mut visible = spawn(&other, "no");
+        let deadline = Instant::now() + Duration::from_secs(4);
+        for pid in [tray.id(), visible.id()] {
+            while tray_only(&[pid]) && Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            assert!(!tray_only(&[pid]));
+        }
+        assert_eq!(exit_picker_processes(path), CloseOutcome::Forced);
+        tray.wait().unwrap();
+        assert_eq!(exit_picker_processes(path), CloseOutcome::AlreadyClosed);
+        assert_eq!(exit_picker_processes(&other), CloseOutcome::StillRunning);
+        assert!(visible.try_wait().unwrap().is_none());
+        visible.kill().unwrap();
+        visible.wait().unwrap();
+        std::fs::remove_file(exe).unwrap();
+        std::fs::remove_dir(dir).unwrap();
     }
 
     #[test]
