@@ -16,7 +16,8 @@
   };
   const savePrefs = () => localStorage.setItem("preferences", JSON.stringify(prefs));
   const es = prefs.language === "es";
-  const t = text => es && Object.hasOwn(spanish, text) ? spanish[text] : text;
+  const translations = prefs.language === "zh-CN" ? chinese : es ? spanish : {};
+  const t = text => Object.hasOwn(translations, text) ? translations[text] : text;
   const systemTheme = matchMedia("(prefers-color-scheme: light)");
   const applyTheme = () => document.documentElement.classList.toggle("light",
     prefs.theme === "light" || (prefs.theme === "system" && systemTheme.matches));
@@ -72,7 +73,7 @@
     if (!iso) return "";
     const date = new Date(iso);
     if (Number.isNaN(date.getTime())) return "";
-    return date.toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+    return date.toLocaleString(prefs.language, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
   }
 
   // ---------------------------------------------------------------- state
@@ -220,8 +221,8 @@
             const renewed = prior?.resetsAt && prior.resetsAt * 1000 <= Date.now() && item.resetsAt > prior.resetsAt;
             const low = item.usedPercent >= 90 && (!prior || prior.usedPercent < 90 || renewed);
             if (low || renewed) {
-              const message = low ? (es ? "Queda un 10 % o menos" : "10% or less remaining")
-                : (es ? "Límite renovado" : "Limit reset");
+              const message = low ? (es ? "Queda un 10 % o menos" : (prefs.language === "zh-CN" ? "剩余 10% 或更少" : "10% or less remaining"))
+                : (es ? "Límite renovado" : (prefs.language === "zh-CN" ? "额度已重置" : "Limit reset"));
               toast(`${prefs.privacy ? "Codex" : view.profile.name} · ${message}`);
             }
           }
@@ -283,10 +284,10 @@
     const total = ranked.reduce((sum, profile) => sum + (profile.activations || 0), 0);
     panel.innerHTML = `<div class="totals">${totals.map(([key, label]) =>
       `<div><strong>${counts[key]}</strong><small>${t(label)}</small></div>`).join("")}</div>
-      <p class="activity"><span>${es ? "Actividad por cuenta" : "Account activity"}</span><b>${total}</b></p>
+      <p class="activity"><span>${es ? "Actividad por cuenta" : (prefs.language === "zh-CN" ? "账户活动" : "Account activity")}</span><b>${total}</b></p>
       ${ranked.slice(0, 3).filter(profile => profile.activations).map(profile =>
         `<div class="activity"><span>${esc(prefs.privacy && profile.name.includes("@") ? "••••" : profile.name)}</span><b>${profile.activations}</b></div>`).join("")}
-      <small>${es ? "Grupo completo · Se usa el límite de Codex con menos saldo." : "Entire group · Based on the lowest remaining Codex limit."}</small>`;
+      <small>${es ? "Grupo completo · Se usa el límite de Codex con menos saldo." : (prefs.language === "zh-CN" ? "整个分组 · 以剩余最低的 Codex 额度为准。" : "Entire group · Based on the lowest remaining Codex limit.")}</small>`;
   }
 
   function renderProfiles() {
@@ -367,7 +368,7 @@
           </div>
           ${index < 9 ? `<span class="shortcut">Ctrl ${index+1}</span>` : ""}
           ${view.running
-            ? `<button class="btn switch" data-action="launch" data-id="${id}" aria-label="${es ? "Cambiar a" : "Switch to"} ${esc(p.name)}">${t("Switch")}</button>
+            ? `<button class="btn switch" data-action="launch" data-id="${id}" aria-label="${es ? "Cambiar a" : (prefs.language === "zh-CN" ? "切换至" : "Switch to")} ${esc(p.name)}">${t("Switch")}</button>
                <button class="icon-btn close-profile" data-action="close" data-id="${id}" title="${t("Close")} · ${esc(p.name)}" aria-label="${t("Close")} ${esc(p.name)}">×</button>`
             : `<button class="btn" data-action="launch" data-id="${id}" aria-label="${t("Open")} ${esc(p.name)}">${t("Open")}</button>`}
         </div>
@@ -433,9 +434,9 @@
     const signed = profiles.filter((p) => p.identity).length;
     const mxc = profiles.filter((p) => p.sandbox_ok).length;
     const rows = [
-      [t("App detected"), ok ? t("Yes") : "No"],
-      ["Profiles", `${profiles.length} total · ${running} ${es ? "en uso" : "running"}`],
-      [t("Signed-in profiles"), `${signed} ${es ? "de" : "of"} ${profiles.length}`],
+      [t("App detected"), ok ? t("Yes") : t("No")],
+      ["Profiles", `${profiles.length} ${t("total")} · ${running} ${es ? "en uso" : (prefs.language === "zh-CN" ? "运行中" : "running")}`],
+      [t("Signed-in profiles"), `${signed} ${es ? "de" : (prefs.language === "zh-CN" ? "共" : "of")} ${profiles.length}`],
       ["MXC sandbox", `${mxc} / ${profiles.length}`],
     ];
     $("#diag-list").innerHTML = rows
@@ -449,7 +450,7 @@
     $("#f-color").value = S.formColor;
     const palette = [...new Set([...COLORS, S.formColor])];
     $("#color-swatches").innerHTML = palette
-      .map((color) => `<button type="button" class="swatch${color === S.formColor ? " selected" : ""}" style="background:${esc(color)}" data-color="${esc(color)}" title="${esc(color)}" aria-label="Color ${esc(color)}"></button>`)
+      .map((color) => `<button type="button" class="swatch${color === S.formColor ? " selected" : ""}" style="background:${esc(color)}" data-color="${esc(color)}" title="${esc(color)}" aria-label="${t("Color")} ${esc(color)}"></button>`)
       .join("");
   }
 
@@ -593,7 +594,7 @@
       $("#limit-filter").value = "";
       closeModal("profile-modal");
       applyState(next);
-      toast(wasEditing ? t("Profile saved.") : es ? "Perfil creado." : `Profile "${name}" created.`);
+      toast(wasEditing ? t("Profile saved.") : es ? "Perfil creado." : (prefs.language === "zh-CN" ? `配置“${name}”已创建。` : `Profile "${name}" created.`));
     } catch (error) {
       showFormError(errText(error));
     } finally {
@@ -607,7 +608,7 @@
 
   function openDeleteModal(view) {
     S.pendingDelete = view;
-    $("#delete-text").textContent = es ? `¿Eliminar el perfil «${view.profile.name.trim()}»?` : `Delete "${view.profile.name.trim()}"? ${view.running ? "This profile is currently running." : ""}`;
+    $("#delete-text").textContent = es ? `¿Eliminar el perfil «${view.profile.name.trim()}»?` : (prefs.language === "zh-CN" ? `删除“${view.profile.name.trim()}”？${view.running ? "此配置当前正在运行。" : ""}` : `Delete "${view.profile.name.trim()}"? ${view.running ? "This profile is currently running." : ""}`);
     $("#delete-files").checked = false;
     $("#delete-files").closest("label").hidden = Boolean(view.profile.imported);
     $("#delete-modal").hidden = false;
@@ -664,17 +665,17 @@
       reset();
       const request = scanRequest;
       scan.disabled = true;
-      status.textContent = es ? "Buscando perfiles…" : "Searching for profiles…";
+      status.textContent = es ? "Buscando perfiles…" : (prefs.language === "zh-CN" ? "正在搜索配置…" : "Searching for profiles…");
       try {
         const items = await call("discover_profiles", {folder: folder.value.trim()});
         if (request !== scanRequest) return;
         candidates = items;
         status.textContent = items.length
-          ? (es ? `Perfiles nuevos · ${items.length}` : `New profiles · ${items.length}`)
+          ? (es ? `Perfiles nuevos · ${items.length}` : (prefs.language === "zh-CN" ? `新配置 · ${items.length}` : `New profiles · ${items.length}`))
           : t("Nothing new to import");
         list.innerHTML = items.map((item, index) => {
           const source = item.source === "manager" ? "Codex Profile Manager"
-            : item.source === "default" ? (es ? "Predeterminado" : "Default") : "Codex";
+            : item.source === "default" ? (es ? "Predeterminado" : (prefs.language === "zh-CN" ? "默认" : "Default")) : "Codex";
           const name = prefs.privacy && item.name.includes("@") ? "••••" : item.name;
           return `<label class="check"><input type="checkbox" value="${index}"><span>
             <b>${esc(name)}</b> · ${source}${item.api ? " · API" : ""}
@@ -683,7 +684,7 @@
         }).join("");
       } catch (error) {
         if (request === scanRequest) status.textContent = error === "invalid_folder"
-          ? (es ? "Indica una ruta local completa que exista." : "Enter an existing absolute local path.")
+          ? (es ? "Indica una ruta local completa que exista." : (prefs.language === "zh-CN" ? "请输入现有的本地绝对路径。" : "Enter an existing absolute local path."))
           : errText(error);
       } finally {
         if (request === scanRequest) scan.disabled = false;
@@ -715,7 +716,7 @@
         next = await call("import_profiles", {folder: folder.value.trim(), selected: keys});
       } catch (error) {
         status.textContent = error === "selection_changed"
-          ? (es ? "La selección cambió. Vuelve a buscar." : "Selection changed. Search again.")
+          ? (es ? "La selección cambió. Vuelve a buscar." : (prefs.language === "zh-CN" ? "选择已更改，请重新搜索。" : "Selection changed. Search again."))
           : errText(error);
       } finally {
         S.busy = scan.disabled = submit.disabled = folder.disabled = list.inert = false;
@@ -725,7 +726,7 @@
       $("#search").value = $("#group-filter").value = $("#limit-filter").value = "";
       S.view = "profiles";
       applyState(next);
-      toast(es ? `Perfiles importados · ${keys.length}` : `Imported profiles · ${keys.length}`);
+      toast(es ? `Perfiles importados · ${keys.length}` : (prefs.language === "zh-CN" ? `已导入配置 · ${keys.length}` : `Imported profiles · ${keys.length}`));
     };
   }
 
@@ -762,21 +763,21 @@
           $("#search").value = "";
           renderProfiles();
           await win.hide();
-        } else if (!view.running) toast(es ? `Abriendo ${view.profile.name.trim()}…` : `Opening ${view.profile.name.trim()}…`);
+        } else if (!view.running) toast(es ? `Abriendo ${view.profile.name.trim()}…` : (prefs.language === "zh-CN" ? `正在打开 ${view.profile.name.trim()}…` : `Opening ${view.profile.name.trim()}…`));
         scheduleStatusRefresh();
       });
     } else if (action === "close") {
       await act(button, async () => {
         const closed = await call("close_profile", {id});
-        toast(closed ? (es ? "Perfil cerrado." : "Profile closed.")
-          : (es ? "El perfil sigue activo. Guarda tu trabajo antes de usar ⋯ → Detener." : "Profile still running. Save your work before using ⋯ → Stop."));
+        toast(closed ? (es ? "Perfil cerrado." : (prefs.language === "zh-CN" ? "配置已关闭。" : "Profile closed."))
+          : (es ? "El perfil sigue activo. Guarda tu trabajo antes de usar ⋯ → Detener." : (prefs.language === "zh-CN" ? "配置仍在运行。使用 ⋯ → 停止之前请保存工作。" : "Profile still running. Save your work before using ⋯ → Stop.")));
         scheduleStatusRefresh();
       });
     } else if (action === "stop") {
       await act(button, async () => {
         const next = await call("stop_profile", { id });
         applyState(next);
-        toast(es ? "Perfil detenido." : `Stopped ${view.profile.name.trim()}.`);
+        toast(es ? "Perfil detenido." : (prefs.language === "zh-CN" ? `已停止 ${view.profile.name.trim()}。` : `Stopped ${view.profile.name.trim()}.`));
       });
     } else if (action === "repair") {
       await act(button, async () => {
@@ -811,15 +812,15 @@
     if (box.hidden) return;
     const bar = box.querySelector("progress");
     bar.removeAttribute("value");
-    let label = sync.queued ? (es ? "Primera copia en cola…" : "First copy queued…")
-      : (es ? "Preparando…" : "Preparing…");
+    let label = sync.queued ? (es ? "Primera copia en cola…" : (prefs.language === "zh-CN" ? "首次复制排队中…" : "First copy queued…"))
+      : (es ? "Preparando…" : (prefs.language === "zh-CN" ? "准备中…" : "Preparing…"));
     if (p && S.data) {
       const stages = {
-        prepare: es ? "Preparando copia" : "Preparing copy",
-        threads: es ? "Conversaciones procesadas" : "Conversations processed",
-        compare: es ? "Enlaces revisados" : "Links checked",
-        scan: es ? "Conversaciones revisadas en ambos perfiles" : "Conversations checked across both profiles",
-        finish: es ? "Finalizando copia" : "Finishing copy"
+        prepare: es ? "Preparando copia" : (prefs.language === "zh-CN" ? "正在准备复制" : "Preparing copy"),
+        threads: es ? "Conversaciones procesadas" : (prefs.language === "zh-CN" ? "已处理的对话" : "Conversations processed"),
+        compare: es ? "Enlaces revisados" : (prefs.language === "zh-CN" ? "已检查的链接" : "Links checked"),
+        scan: es ? "Conversaciones revisadas en ambos perfiles" : (prefs.language === "zh-CN" ? "已检查两个配置的对话" : "Conversations checked across both profiles"),
+        finish: es ? "Finalizando copia" : (prefs.language === "zh-CN" ? "正在完成复制" : "Finishing copy")
       };
       label = profileName(p.source) + (p.shared ? " ⇄ " : " → ") + profileName(p.destination)
         + " · " + stages[p.stage];
@@ -875,7 +876,7 @@
     $("#sync-submit").disabled = phase === "copy" || (choosing && !$("#sync-list input:checked"));
     $("#sync-submit").textContent = t(choosing ? "Review" : phase === "copy" ? "Copying…" : "Copy");
     if (phase === "review" && Number($("#sync-mode").value) > 0)
-      $("#sync-submit").textContent = es ? "Activar" : "Enable";
+      $("#sync-submit").textContent = es ? "Activar" : (prefs.language === "zh-CN" ? "启用" : "Enable");
     $("#sync-modal .modal-body").scrollTop = 0;
   }
 
@@ -924,18 +925,18 @@
       showCatalog(data);
     } catch (err) {
       if (request === sync.request) syncPhase("select", err === "missing_cli" ? t("Codex CLI not found.")
-        : (es ? "No se pudo leer el historial. " : "Could not read history. ") + errText(err));
+        : (es ? "No se pudo leer el historial. " : (prefs.language === "zh-CN" ? "无法读取历史记录。" : "Could not read history. ")) + errText(err));
     }
   }
 
   function syncError(error) {
     const messages = {
-      account: es ? "Comprueba las sesiones y las cuentas de ambos perfiles." : "Check both profiles and signed-in accounts.",
-      busy: es ? "Copia en curso. Inténtalo en unos momentos." : "Copy in progress. Try again shortly.",
-      duplicate: es ? "Ya hay una regla entre estos perfiles para este proyecto. Revisa Reglas e historial." : "This project already has a rule between these profiles. Check Rules and history.",
-      unread: es ? "Hay conversaciones en curso o sin leer. Vuelve a comparar en unos momentos." : "Some conversations are busy or unreadable. Compare again shortly.",
-      scope: es ? "Se necesita un proyecto con las mismas carpetas en cada perfil. Copia el proyecto una vez si aún no existe." : "Both profiles need a project with matching folders. Copy the project once if missing.",
-      changed: es ? "El proyecto o los mensajes cambiaron. Vuelve a revisar." : "Project or messages changed. Review again."
+      account: es ? "Comprueba las sesiones y las cuentas de ambos perfiles." : (prefs.language === "zh-CN" ? "请检查两个配置及登录账户。" : "Check both profiles and signed-in accounts."),
+      busy: es ? "Copia en curso. Inténtalo en unos momentos." : (prefs.language === "zh-CN" ? "正在复制，请稍后再试。" : "Copy in progress. Try again shortly."),
+      duplicate: es ? "Ya hay una regla entre estos perfiles para este proyecto. Revisa Reglas e historial." : (prefs.language === "zh-CN" ? "此项目已有同步规则，请检查规则和历史。" : "This project already has a rule between these profiles. Check Rules and history."),
+      unread: es ? "Hay conversaciones en curso o sin leer. Vuelve a comparar en unos momentos." : (prefs.language === "zh-CN" ? "部分对话正在使用或无法读取，请稍后比较。" : "Some conversations are busy or unreadable. Compare again shortly."),
+      scope: es ? "Se necesita un proyecto con las mismas carpetas en cada perfil. Copia el proyecto una vez si aún no existe." : (prefs.language === "zh-CN" ? "两个配置需要具有相同文件夹的项目。如缺少，请先复制项目。" : "Both profiles need a project with matching folders. Copy the project once if missing."),
+      changed: es ? "El proyecto o los mensajes cambiaron. Vuelve a revisar." : (prefs.language === "zh-CN" ? "项目或消息已更改，请重新检查。" : "Project or messages changed. Review again.")
     };
     return messages[error] || errText(error);
   }
@@ -946,19 +947,19 @@
     const {copied, skipped, updated = 0, added = 0, ahead = 0, conflicts = 0,
       pending = 0, failed, incomplete} = report;
     return [
-      report.sidebar_updated && (es ? "Barra lateral del destino actualizada." : "Destination sidebar updated."),
-      report.sidebar_pending && (es ? "No se pudo actualizar la barra lateral. Revisa si el chat ya pertenece a otro proyecto. Si hay ajustes antiguos, abre Codex para migrarlos. Cierra Codex por completo y repite la copia." : "Could not update the sidebar. Check for a conflicting project assignment. If there are legacy settings, open Codex to migrate them. Quit Codex completely and retry the copy."),
-      es ? `Copias nuevas · ${copied}` : `New copies · ${copied}`,
-      es ? `Actualizadas · ${updated} (+${added} mensajes)` : `Updated · ${updated} (+${added} messages)`,
-      es ? `Sin cambios u omitidas · ${skipped}` : `Unchanged or skipped · ${skipped}`,
-      ahead && (es ? `Destino más avanzado · ${ahead}` : `Destination ahead · ${ahead}`),
+      report.sidebar_updated && (es ? "Barra lateral del destino actualizada." : (prefs.language === "zh-CN" ? "目标侧边栏已更新。" : "Destination sidebar updated.")),
+      report.sidebar_pending && (es ? "No se pudo actualizar la barra lateral. Revisa si el chat ya pertenece a otro proyecto. Si hay ajustes antiguos, abre Codex para migrarlos. Cierra Codex por completo y repite la copia." : (prefs.language === "zh-CN" ? "无法更新侧边栏。请检查项目分配是否冲突。如存在旧设置，请打开 Codex 迁移。完全退出 Codex 后重试。" : "Could not update the sidebar. Check for a conflicting project assignment. If there are legacy settings, open Codex to migrate them. Quit Codex completely and retry the copy.")),
+      es ? `Copias nuevas · ${copied}` : (prefs.language === "zh-CN" ? `新副本 · ${copied}` : `New copies · ${copied}`),
+      es ? `Actualizadas · ${updated} (+${added} mensajes)` : (prefs.language === "zh-CN" ? `已更新 · ${updated}（+${added} 条消息）` : `Updated · ${updated} (+${added} messages)`),
+      es ? `Sin cambios u omitidas · ${skipped}` : (prefs.language === "zh-CN" ? `未更改或已跳过 · ${skipped}` : `Unchanged or skipped · ${skipped}`),
+      ahead && (es ? `Destino más avanzado · ${ahead}` : (prefs.language === "zh-CN" ? `目标版本较新 · ${ahead}` : `Destination ahead · ${ahead}`)),
       conflicts && (es ? `Conflictos · ${conflicts}. Se conserva la versión del destino. Revisa ambas ramas.`
-        : `Conflicts · ${conflicts}. Destination preserved. Review both branches.`),
+        : (prefs.language === "zh-CN" ? `冲突 · ${conflicts}。已保留目标版本，请检查两个分支。` : `Conflicts · ${conflicts}. Destination preserved. Review both branches.`)),
       pending && (es ? `En curso · ${pending}. Vuelve a sincronizar al terminar.`
-        : `In progress · ${pending}. Sync again once finished.`),
-      failed && (es ? `Fallos de copia o verificación · ${failed}` : `Copy or verification failures · ${failed}`),
+        : (prefs.language === "zh-CN" ? `进行中 · ${pending}。完成后请再次同步。` : `In progress · ${pending}. Sync again once finished.`)),
+      failed && (es ? `Fallos de copia o verificación · ${failed}` : (prefs.language === "zh-CN" ? `复制或验证失败 · ${failed}` : `Copy or verification failures · ${failed}`)),
       incomplete && (es ? `Pendientes de título, proyecto o archivo · ${incomplete}`
-        : `Title, project or archiving incomplete · ${incomplete}`)
+        : (prefs.language === "zh-CN" ? `标题、项目或归档未完成 · ${incomplete}` : `Title, project or archiving incomplete · ${incomplete}`))
     ].filter(Boolean).join("\n");
   }
 
@@ -974,11 +975,11 @@
         });
         return `<article data-rule="${esc(rule.id)}"><b>${esc(profileName(rule.source))} ${rule.shared ? "⇄" : "→"} ${esc(profileName(rule.destination))}</b>
           <p>${esc(rule.projects.join(", "))} · ${rule.minutes} min</p>
-          <button class="btn ghost" data-now>${es ? "Sincronizar ahora" : "Sync now"}</button>
-          ${rule.shared ? `<button class="btn ghost" data-compare data-left="${esc(rule.source)}" data-right="${esc(rule.destination)}">${es ? "Comparar conflictos" : "Compare conflicts"}</button>` : ""}
-          <button class="btn ghost" data-remove="${esc(rule.id)}">${es ? "Detener y quitar regla" : "Stop and remove rule"}</button>
-          ${runs.join("") || (es ? "Pendiente" : "Pending")}</article>`;
-      }).join("") || (es ? "Sin reglas activas" : "No active rules");
+          <button class="btn ghost" data-now>${es ? "Sincronizar ahora" : (prefs.language === "zh-CN" ? "立即同步" : "Sync now")}</button>
+          ${rule.shared ? `<button class="btn ghost" data-compare data-left="${esc(rule.source)}" data-right="${esc(rule.destination)}">${es ? "Comparar conflictos" : (prefs.language === "zh-CN" ? "比较冲突" : "Compare conflicts")}</button>` : ""}
+          <button class="btn ghost" data-remove="${esc(rule.id)}">${es ? "Detener y quitar regla" : (prefs.language === "zh-CN" ? "停止并删除规则" : "Stop and remove rule")}</button>
+          ${runs.join("") || (es ? "Pendiente" : (prefs.language === "zh-CN" ? "等待中" : "Pending"))}</article>`;
+      }).join("") || (es ? "Sin reglas activas" : (prefs.language === "zh-CN" ? "没有活动规则" : "No active rules"));
     } catch (error) { list.textContent = syncError(error); }
   }
 
@@ -1000,7 +1001,7 @@
         ${esc(row.label)}<small>${esc(profileName(row.source))}</small></button>`).join("");
       if (loading) results.append(t("Loading Codex history…"));
       else if (!matches.length) results.append(t("No local projects or conversations found."));
-      if (failed) results.append(es ? ` · Perfiles sin leer: ${failed}` : ` · Unread profiles: ${failed}`);
+      if (failed) results.append(es ? ` · Perfiles sin leer: ${failed}` : (prefs.language === "zh-CN" ? ` · 无法读取的配置：${failed}` : ` · Unread profiles: ${failed}`));
     };
     let loading = true;
     input.oninput = () => render(loading);
@@ -1032,14 +1033,14 @@
     const renderBranch = (items, start, profile, index, side) => {
       const name = esc(profileName(profile));
       const messages = items.slice(start).map(([role, text]) =>
-        `<p><b>${role === "user" ? (es ? "Tú" : "You") : "Codex"}</b> · ${esc(text)}</p>`).join("");
+        `<p><b>${role === "user" ? (es ? "Tú" : (prefs.language === "zh-CN" ? "你" : "You")) : "Codex"}</b> · ${esc(text)}</p>`).join("");
       return `<b>${name}</b><div class="branch">${messages}</div>
-        <button class="btn ghost" data-index="${index}" data-prefer="${side}">${es ? "Seguir con" : "Follow"} ${name}</button>`;
+        <button class="btn ghost" data-index="${index}" data-prefer="${side}">${es ? "Seguir con" : (prefs.language === "zh-CN" ? "使用" : "Follow")} ${name}</button>`;
     };
     list.innerHTML = `<button class="btn ghost" id="back-rules">${t("Back")}</button>` +
       (conflicts.length ? `<p>${es ? "Se muestran las diferencias. La rama elegida se copiará al otro perfil. La otra quedará allí sin sincronizar."
-        : "Showing differences. The chosen branch is copied to the other profile. The other branch stays local."}</p>`
-        : (es ? "Sin conflictos detectados." : "No conflicts detected.")) +
+        : (prefs.language === "zh-CN" ? "以下显示差异。选定的分支将复制到另一个配置，另一分支保留在本地。" : "Showing differences. The chosen branch is copied to the other profile. The other branch stays local.")}</p>`
+        : (es ? "Sin conflictos detectados." : (prefs.language === "zh-CN" ? "未发现冲突。" : "No conflicts detected."))) +
       conflicts.map(({title, first, second}, index) => {
         const start = first.findIndex(([role, text], position) =>
           role !== second[position]?.[0] || text !== second[position]?.[1]);
@@ -1068,7 +1069,7 @@
       const request = sync.request;
       sync.running = button.disabled = true;
       const label = button.textContent;
-      button.textContent = es ? "Procesando…" : "Working…";
+      button.textContent = es ? "Procesando…" : (prefs.language === "zh-CN" ? "处理中…" : "Working…");
       try {
         if (button.hasAttribute("data-compare")) {
           const conflicts = await call("sync_conflicts", {id});
@@ -1166,7 +1167,7 @@
         if (minutes > 0) {
           if (!chosen.length || $$("#sync-list [data-thread]:checked").some(box =>
             !projects.includes($("[data-group]", box.closest("details")).dataset.group))) {
-            return syncPhase("select", es ? "Selecciona solo proyectos completos." : "Select full projects only.");
+            return syncPhase("select", es ? "Selecciona solo proyectos completos." : (prefs.language === "zh-CN" ? "请仅选择完整项目。" : "Select full projects only."));
           }
           sync.accounts = [source, destination].map(id => {
             const identity = findView(id)?.identity;
@@ -1174,7 +1175,7 @@
           });
           if (sync.accounts.some(item => !item.user || !item.account)) return syncPhase("select", syncError("account"));
           notice = es ? `Cada ${minutes} min, incluso en la bandeja. Incluye los chats actuales y futuros de estos proyectos. Puedes detenerlo en Reglas e historial.`
-            : `Every ${minutes} min, including in the tray. Includes current and future chats in these projects. Stop under Rules and history.`;
+            : (prefs.language === "zh-CN" ? `每 ${minutes} 分钟同步，包括在托盘运行时。包含项目当前和未来的对话。可在规则和历史中停止。` : `Every ${minutes} min, including in the tray. Includes current and future chats in these projects. Stop under Rules and history.`);
           if (shared) {
             const request = sync.request;
             syncPhase("copy", t("Loading Codex history…"));
@@ -1183,7 +1184,7 @@
               if (request !== sync.request) return;
               sync.peers = chosen.map(project => matchPeer(project, other.projects));
               const incoming = other.threads.filter(item => sync.peers.some(peer => peer.id === item.project));
-              notice += "\n\n" + (es ? "Ambos sentidos. También se compartirán desde " : "Both ways. Also share from ")
+              notice += "\n\n" + (es ? "Ambos sentidos. También se compartirán desde " : (prefs.language === "zh-CN" ? "双向同步。同时共享来源：" : "Both ways. Also share from "))
                 + profileName(destination) + " → " + profileName(source) + "\n"
                 + sync.peers.map(peer => peer.name + " · " + peer.roots.join(", ")).join("\n")
                 + "\n" + incoming.map(item => "• " + (item.title || t("Untitled"))).join("\n");
@@ -1191,23 +1192,23 @@
           }
         }
         const count = es ? `Proyectos completos · ${projects.length}\nConversaciones · ${threads.length}`
-          : `Full projects · ${projects.length}\nConversations · ${threads.length}`;
+          : (prefs.language === "zh-CN" ? `完整项目 · ${projects.length}\n对话 · ${threads.length}` : `Full projects · ${projects.length}\nConversations · ${threads.length}`);
         const titles = sync.catalog.threads.filter(item => threads.includes(item.id))
           .map(item => "• " + (item.title || t("Untitled")));
         const names = sync.catalog.projects.filter(p => projects.includes(p.id)).map(p => p.name);
         syncPhase("review", [notice, count, [...names, ...titles].join("\n"),
           t("Only visible user and assistant text is copied. Messages may contain sensitive data. Project folders are shared. Files, attachments and login credentials are excluded."),
           shared ? (es ? "Se compartirá el historial más largo si coincide el inicio. Si las ramas difieren, tú eliges cuál seguir. Las copias anteriores más cortas pueden archivarse."
-            : "The longer history wins when the start matches. Choose which branch to follow if they diverge. Shorter copies may be archived.")
+            : (prefs.language === "zh-CN" ? "如果开头一致，将使用较长的历史记录。如果分支不同，请选择要使用的版本。较短的副本可能被归档。" : "The longer history wins when the start matches. Choose which branch to follow if they diverge. Shorter copies may be archived."))
             : t("Updates create a verified thread and archive the shorter copy. If histories diverge, both stay active. Changes never flow back to the source.")].filter(Boolean).join("\n\n"));
         return;
       }
       if (sync.phase !== "review") return;
       if (minutes > 0) {
-        syncPhase("copy", es ? "Guardando…" : "Saving…");
+        syncPhase("copy", es ? "Guardando…" : (prefs.language === "zh-CN" ? "正在保存…" : "Saving…"));
         try {
           sync.queued = await call("sync_enable", {source, destination, minutes, accounts: sync.accounts, projects: chosen, peers: sync.peers});
-          syncPhase("done", es ? "Regla activa. Puedes cerrar esta ventana." : "Rule enabled. You can close this window.");
+          syncPhase("done", es ? "Regla activa. Puedes cerrar esta ventana." : (prefs.language === "zh-CN" ? "规则已启用，可以关闭此窗口。" : "Rule enabled. You can close this window."));
         } catch (error) { syncPhase("select", syncError(error)); }
         return;
       }
@@ -1221,12 +1222,12 @@
           return;
         }
         syncPhase("done", [
-          es ? `Proyectos creados · ${r.created}` : `Projects created · ${r.created}`,
+          es ? `Proyectos creados · ${r.created}` : (prefs.language === "zh-CN" ? `已创建项目 · ${r.created}` : `Projects created · ${r.created}`),
           syncSummary(r), "",
-          es ? "Si no aparecen, sal por completo del perfil de destino desde la bandeja de Windows y vuelve a abrirlo. Cerrar la ventana con × puede dejarlo activo." : "If missing, quit the destination from the Windows tray and reopen it. Closing the window with × can leave it running."
+          es ? "Si no aparecen, sal por completo del perfil de destino desde la bandeja de Windows y vuelve a abrirlo. Cerrar la ventana con × puede dejarlo activo." : (prefs.language === "zh-CN" ? "如果未显示，请从 Windows 托盘完全退出目标配置后重新打开。点击 × 关闭窗口可能不会退出。" : "If missing, quit the destination from the Windows tray and reopen it. Closing the window with × can leave it running.")
         ].join("\n"));
       } catch (err) {
-        syncPhase("done", (es ? "No se completó la copia. Revisa el destino. " : "Copy incomplete. Check the destination. ") + errText(err));
+        syncPhase("done", (es ? "No se completó la copia. Revisa el destino. " : (prefs.language === "zh-CN" ? "复制未完成，请检查目标配置。" : "Copy incomplete. Check the destination. ")) + errText(err));
       }
     };
   }
@@ -1437,8 +1438,8 @@
       hotkey.disabled = true;
       try { await call("set_shortcut", {keys: hotkey.value}); }
       catch (error) {
-        toast(error === "taken" ? (es ? "Atajo ocupado. Se mantiene el anterior." : "Shortcut in use. Previous shortcut kept.")
-          : (es ? "No se pudo guardar el atajo." : "Could not save shortcut."), "error");
+        toast(error === "taken" ? (es ? "Atajo ocupado. Se mantiene el anterior." : (prefs.language === "zh-CN" ? "快捷键已被占用，保留原设置。" : "Shortcut in use. Previous shortcut kept."))
+          : (es ? "No se pudo guardar el atajo." : (prefs.language === "zh-CN" ? "无法保存快捷键。" : "Could not save shortcut.")), "error");
       } finally { await shortcutStatus(); }
     };
     $("#hide").onclick = () => win?.hide();
@@ -1499,8 +1500,8 @@
     $("#hotkey").value = keys;
     $("#hotkey").disabled = false;
     $("#shortcut-status").textContent = registered
-      ? (es ? "Abre MultiGPT desde cualquier aplicación." : "Open MultiGPT from any app.")
-      : (es ? "Atajo no disponible. Elige otra letra o usa la bandeja." : "Shortcut unavailable. Choose another letter or use the tray.");
+      ? (es ? "Abre MultiGPT desde cualquier aplicación." : (prefs.language === "zh-CN" ? "从任何应用打开 MultiGPT。" : "Open MultiGPT from any app."))
+      : (es ? "Atajo no disponible. Elige otra letra o usa la bandeja." : (prefs.language === "zh-CN" ? "快捷键不可用，请选择其他字母或使用托盘。" : "Shortcut unavailable. Choose another letter or use the tray."));
     if (message) toast(message, "error");
   }
 
